@@ -336,17 +336,17 @@ static func dust() -> CPUParticles3D:
 	p.amount = 600; p.lifetime = 1.0; p.emitting = false
 	p.local_coords = true   # der Boden fliegt mit dem Mond um die Erde: Staub muss mit
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
-	p.emission_ring_axis = Vector3.UP; p.emission_ring_radius = 3.5; p.emission_ring_inner_radius = 0.8; p.emission_ring_height = 0.2
-	p.direction = Vector3(1, 0.03, 0); p.spread = 180.0; p.flatness = 0.97
+	p.emission_ring_axis = Vector3.UP; p.emission_ring_radius = 3.5; p.emission_ring_inner_radius = 0.8; p.emission_ring_height = 0.6
+	p.direction = Vector3(1, 0.18, 0); p.spread = 180.0; p.flatness = 0.9   # flach, aber etwas nach oben: sonst taucht der Staub gleich in den Boden
 	p.initial_velocity_min = 10.0; p.initial_velocity_max = 24.0
 	p.radial_accel_min = 30.0; p.radial_accel_max = 70.0
-	p.gravity = Vector3(0, -1.6, 0)
+	p.gravity = Vector3(0, -0.8, 0)
 	p.scale_amount_min = 0.12; p.scale_amount_max = 0.35   # feiner Staub, keine Wolken (im Vakuum bläht sich nichts auf)
 	var cv := Curve.new(); cv.add_point(Vector2(0, 0.6)); cv.add_point(Vector2(1, 1.6)); cv.max_value = 2.0
 	p.scale_amount_curve = cv
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.0)); ramp.set_color(1, Color(0.55, 0.53, 0.5, 0.0))
-	ramp.add_point(0.1, Color(0.7, 0.68, 0.64, 0.55)); ramp.add_point(0.6, Color(0.62, 0.6, 0.57, 0.25))
+	ramp.set_color(0, Color(1.3, 1.27, 1.22, 0.0)); ramp.set_color(1, Color(1.1, 1.07, 1.03, 0.0))   # hell: Staub in der Sonne
+	ramp.add_point(0.1, Color(1.4, 1.36, 1.3, 0.5)); ramp.add_point(0.6, Color(1.2, 1.17, 1.12, 0.22))
 	p.color_ramp = ramp
 	var qm := QuadMesh.new(); qm.size = Vector2.ONE
 	var m := StandardMaterial3D.new()

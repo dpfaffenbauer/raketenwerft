@@ -292,6 +292,19 @@ func _build_site(ang: float) -> void:
 	S.site = _prop(Node3D.new())
 	S.surf = MW.surface(); S.site.add_child(S.surf)
 	S.dust = MW.dust(); _prop(S.dust)
+	# beim Landen: deutlich sichtbarer Staubschleier, der flach über den Boden davonschießt
+	var dd: CPUParticles3D = S.dust
+	dd.scale_amount_min = 1.0; dd.scale_amount_max = 2.4
+	dd.initial_velocity_min = 3.0; dd.initial_velocity_max = 9.0
+	dd.radial_accel_min = 6.0; dd.radial_accel_max = 16.0
+	dd.lifetime = 1.8
+	var cv := Curve.new(); cv.add_point(Vector2(0, 0.8)); cv.add_point(Vector2(1, 1.8)); cv.max_value = 2.0
+	dd.scale_amount_curve = cv
+	var ramp := Gradient.new()
+	# heller als der Boden: der aufgewirbelte Staub leuchtet in der Sonne (grau auf grau sähe man nicht)
+	ramp.set_color(0, Color(1.5, 1.46, 1.4, 0.0)); ramp.set_color(1, Color(1.2, 1.17, 1.12, 0.0))
+	ramp.add_point(0.1, Color(1.6, 1.56, 1.5, 0.55)); ramp.add_point(0.55, Color(1.35, 1.32, 1.27, 0.28))
+	dd.color_ramp = ramp
 	_place_site()
 
 func _place_site() -> void:
@@ -366,7 +379,7 @@ func _late(dt: float) -> void:
 			var up := (r[0] as Vector2).normalized()
 			var mc := P.moon_xy(f.t)
 			var ground := Vector3(mc.x + up.x * P.RMOON, mc.y + up.y * P.RMOON, 0)
-			dd.global_transform = Transform3D(f.basis_heading(atan2(up.y, up.x)), ground + Vector3(up.x, up.y, 0) * 0.2)
+			dd.global_transform = Transform3D(f.basis_heading(atan2(up.y, up.x)), ground + Vector3(up.x, up.y, 0) * 0.6)
 			dd.speed_scale = clampf(1.3 - alt / 60.0, 0.5, 1.3)
 	# Landeplatz-Ring
 	if S.has("marker"):
