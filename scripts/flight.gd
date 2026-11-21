@@ -249,8 +249,10 @@ func speaking() -> bool:
 # =====================================================================
 #  ISS
 # =====================================================================
-func make_iss_body(theta: float, alt := P.ORBIT_ALT) -> Dictionary:
-	var node := build_iss()
+## Raumstation als Körper auf einer Kreisbahn. node: eigenes Modell (z. B. die wachsende Station), sonst die ganze ISS.
+func make_iss_body(theta: float, alt := P.ORBIT_ALT, node: Node3D = null) -> Dictionary:
+	if node == null:
+		node = build_iss()
 	add_child(node)
 	var r := P.R + alt
 	var v := sqrt(P.GM / r)
@@ -817,7 +819,7 @@ func frame(dt: float) -> void:
 	if body != null and now - pred_at > period:
 		pred_at = now
 		var opts: Dictionary = M.pred_opts() if M else {}
-		if body == v:
+		if is_same(body, v):
 			v.mass_ = v.mass(); v.cd_a_ = v.cd_a()
 			pred = P.predict(v.x, v.y, v.vx, v.vy, t, v.cd_a_, v.mass_, opts)
 		else:
@@ -1011,15 +1013,20 @@ func update_camera(dt: float) -> void:
 	cam.look_at_from_position(pos, target, u)
 	cam.near = clampf(cd * 0.01, 0.2, 50.0)
 
+## Andock-Anschluss: Lage und Richtung (Z zeigt vom Anschluss weg). Die ganze ISS hat nur vorne einen,
+## die wachsende Station auch hinten und oben (Meta "port_basis").
+func _port_basis(nd: Node3D) -> Basis:
+	return nd.get_meta("port_basis", Basis())
+
 func _dock_camera() -> void:
 	var nd: Node3D = iss.node
-	var q := nd.global_transform.basis
 	var port: Vector3 = nd.get_meta("port")
-	var nose: Vector3 = dock.rel + port
-	var cam_local := nose + Vector3(0, 4.2, 19)
+	var pb := _port_basis(nd)
+	var nose: Vector3 = port + pb * dock.rel
+	var cam_local := nose + pb * Vector3(0, 4.2, 19)
 	var pos := nd.global_transform * cam_local
 	var look := nd.global_transform * port
-	cam.look_at_from_position(pos, look, Vector3(iss.x, iss.y, 0).normalized())
+	cam.look_at_from_position(pos, look, nd.global_transform.basis * pb * Vector3.UP)
 	cam.near = 0.2
 
 # =====================================================================
@@ -1053,12 +1060,13 @@ func dock_update(dt: float) -> void:
 			else:
 				dock.rel = Vector3(rel.x, rel.y, 3.0); dock.vel = Vector3(vel.x, vel.y, 1.2)
 				main.audio.sfx("thud"); say("dock2" if ok else "dock3")
-	# Kapsel vor den Andockring setzen
+	# Kapsel vor den Andockring setzen (dock.roll: um die eigene Achse gedreht)
 	var nd: Node3D = iss.node
 	var port: Vector3 = nd.get_meta("port")
-	var nose: Vector3 = nd.global_transform * (dock.rel + port)
-	var dir_w: Vector3 = nd.global_transform.basis * Vector3(0, 0, -1)
+	var pb := _port_basis(nd)
+	var nose: Vector3 = nd.global_transform * (port + pb * dock.rel)
+	var dir_w: Vector3 = nd.global_transform.basis * pb * Vector3(0, 0, -1)
 	var c: Vector3 = nose - dir_w * v.h / 2.0
 	v.x = c.x; v.y = c.y; v.vx = iss.vx; v.vy = iss.vy
-	var b: Basis = nd.global_transform.basis * Basis(Vector3(1, 0, 0), -PI / 2.0)
+	var b: Basis = nd.global_transform.basis * pb * Basis(Vector3(1, 0, 0), -PI / 2.0) * dock.get("roll", Basis())
 	v.group.global_transform = Transform3D(b, c)

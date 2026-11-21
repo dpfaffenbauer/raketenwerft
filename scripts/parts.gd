@@ -23,8 +23,33 @@ const PRESETS := {
 	"hop": {"color": 0, "stages": [{"tanks": 1, "engine": "small", "boosters": 0, "fins": true}]},
 	"orbit": {"color": 1, "stages": [{"tanks": 3, "engine": "big", "boosters": 0, "fins": true}, {"tanks": 1, "engine": "vac", "boosters": 0, "fins": false}]},
 	"moon": {"color": 2, "stages": [{"tanks": 4, "engine": "big", "boosters": 2, "fins": true}, {"tanks": 2, "engine": "vac", "boosters": 0, "fins": false}]},
+	"iss": {"color": 3, "stages": [{"tanks": 3, "engine": "big", "boosters": 2, "fins": true}, {"tanks": 2, "engine": "vac", "boosters": 0, "fins": false}]},
 }
-const NEED := {"space": 420.0, "orbit": 1150.0, "moon": 1560.0}
+const NEED := {"space": 420.0, "orbit": 1150.0, "moon": 1560.0, "station": 1250.0}
+## Fracht statt Kapsel (Mission „Wir bauen die ISS“): Masse in t, Höhe auf der Rakete, Name
+const PAYLOADS := {
+	"zarya": {"mass": 2.4, "h": 7.5, "name": "Sarja"},
+	"unity": {"mass": 1.6, "h": 4.0, "name": "Unity"},
+	"zvezda": {"mass": 2.4, "h": 8.0, "name": "Swesda"},
+	"p6": {"mass": 2.0, "h": 6.0, "name": "Solarflügel"},
+	"soyuz": {"mass": CAPSULE_MASS, "h": 4.4, "name": "Sojus-Kapsel"},
+}
+
+## Masse und Höhe dessen, was oben auf der Rakete sitzt (Kapsel oder Fracht)
+static func top_mass(d: Dictionary) -> float:
+	var k: String = d.get("payload", "")
+	return PAYLOADS[k].mass if PAYLOADS.has(k) else CAPSULE_MASS
+
+static func top_h(d: Dictionary) -> float:
+	var k: String = d.get("payload", "")
+	return PAYLOADS[k].h if PAYLOADS.has(k) else CAPSULE_H
+
+## Kapsel oder Fracht-Modul (Bauplan in station.gd; zur Laufzeit geladen, damit sich die Skripte nicht gegenseitig vorladen)
+static func build_top(d: Dictionary) -> Node3D:
+	var k: String = d.get("payload", "")
+	if PAYLOADS.has(k):
+		return load("res://scripts/station.gd").payload(k)
+	return build_capsule()
 const STAGE_COLORS := [Color(0.9, 0.22, 0.27), Color(0.18, 0.44, 0.88), Color(0.18, 0.75, 0.44), Color(1.0, 0.72, 0.01), Color(0.54, 0.36, 0.96), Color(0.1, 0.1, 0.12)]
 const COLOR_NAMES := ["Rot", "Blau", "Grün", "Gelb", "Lila", "Schwarz"]
 
@@ -44,8 +69,9 @@ static func stage_data(d: Dictionary) -> Array:
 static func design_stats(d: Dictionary) -> Dictionary:
 	var st := stage_data(d)
 	var total := 0.0
+	var top := top_mass(d)
 	for i in st.size():
-		var above := CAPSULE_MASS
+		var above := top
 		for j in range(i + 1, st.size()):
 			above += st[j].dry + st[j].fuel
 		var s: Dictionary = st[i]
@@ -62,8 +88,8 @@ static func design_stats(d: Dictionary) -> Dictionary:
 			fuel -= use_c
 			m = m1 - s.b_dry
 		total += s.e.isp_vac * P.G0 * log(m / (m - fuel)) * (0.96 if i == 0 else 1.0)
-	var mass := CAPSULE_MASS
-	var height := CAPSULE_H
+	var mass := top
+	var height := top_h(d)
 	for s in st:
 		mass += s.dry + s.fuel + s.b_dry + s.b_fuel
 		height += s.h
@@ -200,7 +226,13 @@ static func tint(node: Node, mat_name: String, mat: Material) -> void:
 static func build_capsule() -> Node3D:
 	var g := Node3D.new()
 	g.add_child(model("capsule"))
-	# Fallschirm (eingeklappt)
+	var chute := make_chute()
+	g.add_child(chute)
+	g.set_meta("chute", chute)
+	return g
+
+## Fallschirm (eingeklappt), Leinen beginnen bei y=2,8
+static func make_chute() -> Node3D:
 	var chute := Node3D.new(); chute.name = "Chute"
 	var canopy := MeshInstance3D.new(); var sm := SphereMesh.new()
 	sm.radius = 9.0; sm.height = 7.0; sm.is_hemisphere = true; sm.radial_segments = 32; sm.rings = 10
@@ -219,9 +251,7 @@ static func build_capsule() -> Node3D:
 	var lines := MeshInstance3D.new(); lines.mesh = im; lines.material_override = W.mat(Color(0.9, 0.9, 0.9), 1.0, 0.0)
 	chute.add_child(lines)
 	chute.visible = false; chute.scale = Vector3.ONE * 0.01
-	g.add_child(chute)
-	g.set_meta("chute", chute)
-	return g
+	return chute
 
 static func build_stage(s: Dictionary, color_idx: int, idx: int) -> Node3D:
 	var g := Node3D.new()
@@ -286,8 +316,8 @@ static func build_rocket(d: Dictionary) -> Node3D:
 	for i in d.stages.size():
 		var sg := build_stage(d.stages[i], d.get("color", 0), i)
 		sg.position.y = y; y += sg.get_meta("h"); g.add_child(sg); stages.append(sg)
-	var cap := build_capsule(); cap.position.y = y; g.add_child(cap)
-	y += CAPSULE_H
+	var cap := build_top(d); cap.position.y = y; g.add_child(cap)
+	y += top_h(d)
 	g.set_meta("stages", stages)
 	g.set_meta("h", y)
 	return g

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}"
 MODE="${1:-sim}"
-mkdir -p build/ios
+mkdir -p build/ios && touch build/.gdignore   # Godot soll die Build-Dateien nicht einlesen
 "$GODOT" --headless --path . --import
 if [ "$MODE" = "testflight" ]; then
   if [ -n "${BUILD:-}" ]; then sed -i '' "s/^application\/version=.*/application\/version=\"$BUILD\"/" export_presets.cfg; fi
@@ -68,10 +68,12 @@ if [ "$MODE" = "sim" ]; then
   xcrun simctl install "$UDID" "$APP"
   xcrun simctl launch "$UDID" at.pfaffenbauer.raketenwerft
 else
-  xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Debug -destination "generic/platform=iOS" -derivedDataPath build/dd -allowProvisioningUpdates DEVELOPMENT_TEAM=5QAM4Z73EV CODE_SIGN_STYLE=Automatic build | tail -3
-  APP=$(ls -d build/dd/Build/Products/Debug-iphoneos/*.app | head -1)
-  DEV=$(xcrun devicectl list devices 2>/dev/null | grep -E "connected|available" | grep -oE "[0-9A-F]{8}-[0-9A-F-]{20,}" | head -1)
+  # nur echte iPhones/iPads (keine Watch, keine Simulatoren); DEV=<UDID> wählt ein bestimmtes Gerät
+  DEV="${DEV:-$(xcrun devicectl list devices 2>/dev/null | grep -E "connected|available" | grep -E "iPhone|iPad" | grep -v simulated | grep -oE "[0-9A-F]{8}-[0-9A-F-]{14,}" | head -1)}"
   [ -n "$DEV" ] || { echo "Kein Gerät gefunden – iPad/iPhone anstecken und entsperren."; exit 1; }
+  # direkt für dieses Gerät bauen: Xcode trägt es dabei automatisch ins Entwicklerprofil ein
+  xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Debug -destination "id=$DEV" -derivedDataPath build/dd -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM=5QAM4Z73EV CODE_SIGN_STYLE=Automatic build | tail -3
+  APP=$(ls -d build/dd/Build/Products/Debug-iphoneos/*.app | head -1)
   xcrun devicectl device install app --device "$DEV" "$APP"
   xcrun devicectl device process launch --device "$DEV" at.pfaffenbauer.raketenwerft || true
 fi

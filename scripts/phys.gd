@@ -46,11 +46,37 @@ static func ang_diff(a: float, b: float) -> float:
 		d += TAU
 	return d
 
+## Anzeige in echten Größen. Die Spielwelt ist ein verkleinerter Planet: Oben (Orbit, Weltraum)
+## rechnen wir linear hoch, in Bodennähe mit einer Kurve, damit z. B. der Fallschirm in ca. 8 km
+## aufgeht und mit ca. 25 km/h sinkt – wie bei einer echten Sojus-Kapsel.
+const DISP_ALT_JOIN := 4000.0      # darüber linear (Weltraumgrenze 100 km liegt bei 3750 m)
+const DISP_SPD_JOIN := 300.0       # darüber linear (Orbit 27.600 km/h)
+
+static func disp_km(m: float) -> float:
+	m = maxf(0.0, m)
+	if m >= DISP_ALT_JOIN:
+		return m / 1000.0 * ALT_K
+	return DISP_ALT_JOIN / 1000.0 * ALT_K * pow(m / DISP_ALT_JOIN, 2.47)
+
+static func disp_kmh(v: float) -> float:
+	v = absf(v)
+	if v >= DISP_SPD_JOIN:
+		return v * SPD_K
+	return DISP_SPD_JOIN * SPD_K * pow(v / DISP_SPD_JOIN, 1.705)
+
 static func fmt_km(m: float) -> String:
-	return _thousands(int(round(max(0.0, m) / 1000.0 * ALT_K)))
+	var km := disp_km(m)
+	if km < 10.0:
+		return Lang.dec1(km)
+	return _thousands(int(round(km)))
 
 static func fmt_kmh(v: float) -> String:
-	return _thousands(int(round(v * SPD_K / 100.0) * 100.0))
+	var k := disp_kmh(v)
+	if k < 200.0:
+		return str(int(round(k)))
+	if k < 2000.0:
+		return _thousands(int(round(k / 10.0) * 10.0))
+	return _thousands(int(round(k / 100.0) * 100.0))
 
 static func _thousands(n: int) -> String:
 	var s := str(abs(n))

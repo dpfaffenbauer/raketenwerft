@@ -186,7 +186,10 @@ func build_cards(done: Dictionary, sel: int) -> void:
 	for i in Missions.LIST.size():
 		var m: Dictionary = Missions.LIST[i]
 		var b := Button.new()
-		b.text = "%s   %d%s\n%s\n%s" % [m.icon, i + 1, "  ⭐" if done.get(m.id, false) else "", T.t(m.title), T.t(m.sub)]
+		var part := ""
+		if m.id == "issbau":   # ISS bauen: welcher Teil als Nächstes dran ist
+			part = "   " + T.t("Teil %d von 5") % int(main.progress.get("bau_next", 1))
+		b.text = "%s   %d%s%s\n%s\n%s" % [m.icon, i + 1, "  ⭐" if done.get(m.id, false) else "", part, T.t(m.title), T.t(m.sub)]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.custom_minimum_size = Vector2(250, 170)
@@ -226,10 +229,13 @@ func _build_hangar() -> void:
 	lv.add_child(sc)
 	rows_box = VBoxContainer.new(); rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rows_box.add_theme_constant_override("separation", 6); sc.add_child(rows_box)
 	var pre := HFlowContainer.new(); pre.add_theme_constant_override("h_separation", 8); pre.add_theme_constant_override("v_separation", 8)
-	for pk in [["Hüpfer", "hop"], ["Orbit-Rakete", "orbit"], ["Mond-Rakete", "moon"]]:
+	var pre_btns := {}
+	for pk in [["Hüpfer", "hop"], ["Orbit-Rakete", "orbit"], ["Mond-Rakete", "moon"], ["ISS-Rakete", "iss"]]:
 		var key: String = pk[1]
-		pre.add_child(_reg(_button(pk[0], func(): main.hangar_preset(key), false, 17)))
+		var pb: Button = _reg(_button(pk[0], func(): main.hangar_preset(key), false, 17))
+		pre.add_child(pb); pre_btns[key] = pb
 	lv.add_child(pre)
+	hangar_box.set_meta("presets", pre_btns)
 	var right := PanelContainer.new(); right.add_theme_stylebox_override("panel", _glass())
 	right.anchor_left = 1; right.anchor_right = 1; right.offset_left = -360; right.offset_right = -14; right.offset_top = 14
 	hangar_box.add_child(right)
@@ -242,6 +248,12 @@ func _build_hangar() -> void:
 	bar.add_child(go)
 	hangar_box.set_meta("go", go)
 	hangar_box.add_child(bar)
+
+## Standard-Raketen zum Antippen: beim ISS-Bauen die ISS-Rakete statt der Orbit-Rakete (die ist mit der schweren Fracht zu schwach)
+func set_presets(bau: bool) -> void:
+	var pb: Dictionary = hangar_box.get_meta("presets")
+	pb.orbit.visible = not bau
+	pb.iss.visible = bau
 
 func set_go_text(t: String) -> void:
 	(hangar_box.get_meta("go") as Button).text = T.t(t)
@@ -266,16 +278,21 @@ func build_rows(rows: Array, sel: int, value_of: Callable, change: Callable) -> 
 		rows_box.add_child(pc)
 		si += 1
 
-func build_stats(st: Dictionary, need: String) -> void:
+func build_stats(st: Dictionary, need: String, payload := "") -> void:
 	for c in stats_box.get_children():
 		c.queue_free()
 	stats_box.add_child(_label(T.t("📊 Was kann sie?"), 28))
+	if Parts.PAYLOADS.has(payload):   # ISS bauen: das Teil oben drauf ist schwer
+		var pl: Dictionary = Parts.PAYLOADS[payload]
+		stats_box.add_child(_label(T.t("🛰️ Fracht: %s (%s t)") % [T.t(pl.name), _g(pl.mass)], 20, SUN))
 	var twr_ok: bool = st.twr >= 1.2
 	var twr_mid: bool = st.twr >= 1.0
 	stats_box.add_child(_label(T.t("💪 Abheben: stark" if twr_ok else ("💪 Abheben: knapp" if twr_mid else "💪 Abheben: zu schwer")), 20))
 	stats_box.add_child(_bar(clampf(st.twr / 2.5, 0.0, 1.0), GO if twr_ok else (SUN if twr_mid else Color(1, 0.35, 0.37)), []))
 	stats_box.add_child(_label(T.t("🛣️ Reichweite"), 20))
 	var mk := [[Parts.NEED.space / 2300.0, "🌤"], [Parts.NEED.orbit / 2300.0, "🌍"], [Parts.NEED.moon / 2300.0, "🌙"]]
+	if need == "station":
+		mk[1] = [Parts.NEED.station / 2300.0, "🛰"]
 	stats_box.add_child(_bar(clampf(st.dv / 2300.0, 0.0, 1.0), GO, mk))
 	var spacer := Control.new(); spacer.custom_minimum_size = Vector2(0, 26); stats_box.add_child(spacer)
 	stats_box.add_child(_label(T.t("Gewicht: %s t · Höhe: %d m") % [_g(st.mass), int(st.height)], 17, Color(1, 1, 1, 0.85)))
@@ -283,9 +300,9 @@ func build_stats(st: Dictionary, need: String) -> void:
 	if not twr_mid:
 		verdict = T.t("❌ Zu schwer – sie hebt nicht ab! Nimm einen großen Motor oder Booster.")
 	elif need != "" and st.dv < Parts.NEED[need]:
-		verdict = T.t("⚠️ Reicht noch nicht %s. Mehr Tanks oder eine zweite Stufe!") % T.t({"space": "bis in den Weltraum", "orbit": "für den Orbit", "moon": "bis zum Mond"}[need])
+		verdict = T.t("⚠️ Reicht noch nicht %s. Mehr Tanks oder eine zweite Stufe!") % T.t({"space": "bis in den Weltraum", "orbit": "für den Orbit", "moon": "bis zum Mond", "station": "bis zur Raumstation"}[need])
 	elif need != "":
-		verdict = T.t("✅ Super! Die schafft %s.") % T.t({"space": "den Weltraum", "orbit": "den Orbit", "moon": "den Mond"}[need])
+		verdict = T.t("✅ Super! Die schafft %s.") % T.t({"space": "den Weltraum", "orbit": "den Orbit", "moon": "den Mond", "station": "die Raumstation"}[need])
 	else:
 		verdict = T.t("✅ Fertig zum Start!")
 	var vl := _label(verdict, 18); vl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; vl.custom_minimum_size = Vector2(300, 0)
@@ -367,6 +384,8 @@ func _place_map() -> void:
 	map.size = Vector2(ms, ms)
 	map.position = (vs - map.size) / 2.0 if map_big else Vector2(vs.x - ms - 12, vs.y - ms - 12)
 	navball.position = Vector2(12, vs.y - 182)
+	if caption:   # große Karte: Sprechblase ausblenden, sonst liegt sie über der Karte (Mira spricht trotzdem)
+		caption.modulate.a = 0.0 if map_big else 1.0
 	if touch:
 		touch.relayout(vs, map.get_rect(), navball.get_rect())
 
@@ -387,6 +406,7 @@ func _process(dt: float) -> void:
 		navball.queue_redraw(); map.queue_redraw(); touch.queue_redraw()
 
 func update_hud(f) -> void:
+	navball.visible = f.vessel != null   # ISS bauen: nach dem Andocken gibt es keine Rakete mehr
 	var b = f.cam_body()
 	if b == null:
 		return
@@ -396,7 +416,7 @@ func update_hud(f) -> void:
 	var el := P.elements(b.x, b.y, b.vx, b.vy)
 	var s := T.t("Höhe  %s km\nTempo  %s km/h") % [P.fmt_km(alt), P.fmt_kmh(sp)]
 	var landed := false
-	if f.vessel != null and b == f.vessel:
+	if f.vessel != null and is_same(b, f.vessel):
 		landed = f.vessel.landed
 	if not el.esc and sp > 150.0 and not landed:
 		s += "\n" + T.t("▲ Hochpunkt  %s") % ("—" if el.ap > P.RM else P.fmt_km(el.ap) + " km")
@@ -404,7 +424,7 @@ func update_hud(f) -> void:
 	elif el.esc:
 		s += "\n" + T.t("Fliegt weg von der Erde!")
 	var vv = f.vessel
-	if vv != null and b == vv and not vv.landed:
+	if vv != null and is_same(b, vv) and not vv.landed:
 		s += "\n" + T.t("G-Kraft  %s g  (max %s)") % [_g(vv.g_load), _g(vv.g_max)]
 	if f.M and f.M.map_moon:
 		var ma := P.moon_angle(f.t)
@@ -432,7 +452,11 @@ func update_hud(f) -> void:
 			st += "%s %d  %s\n" % ["▶" if i == v.s else " ", i + 1, _fuel_bar(sd.fuel / sd.fuel0)]
 			if i == 0 and v.boost:
 				st += "▶ B  %s\n" % _fuel_bar(sd.b_fuel / sd.b_fuel0)
-		st += T.t("🧑‍🚀 Kapsel") + (" + 🪂" if v.chute else "")
+		var pk: String = v.design.get("payload", "")
+		if Parts.PAYLOADS.has(pk) and pk != "soyuz":
+			st += "🛰 " + T.t(Parts.PAYLOADS[pk].name) + (" + 🪂" if v.chute else "")
+		else:
+			st += T.t("🧑‍🚀 Kapsel") + (" + 🪂" if v.chute else "")
 	elif f.iss != null and f.iss.get("tug") != null:
 		st = "⛽ %s\n" % _fuel_bar(f.iss.tug.fuel) + T.t("🛰 Bremsschiff")
 	stages_lbl.text = st
@@ -704,7 +728,7 @@ func _build_result() -> void:
 	r_again = _reg(_button("Nochmal", func(): main.restart_mission(), false)); hb.add_child(r_again)
 	hb.add_child(_reg(_button("Menü", func(): main.show_title(), false)))
 
-func show_result(ok: bool, icon: String, title: String, facts: Array, has_next: bool) -> void:
+func show_result(ok: bool, icon: String, title: String, facts: Array, has_next: bool, next_label := "") -> void:
 	r_icon.text = icon; r_title.text = T.t(title)
 	var t := ""
 	if facts.is_empty():
@@ -714,6 +738,8 @@ func show_result(ok: bool, icon: String, title: String, facts: Array, has_next: 
 			t += "• " + T.t(x) + "\n"
 	r_facts.text = t.strip_edges()
 	r_next.text = T.t("Nächste Mission ➜" if (ok and has_next) else ("Zum Menü" if ok else "Nochmal versuchen"))
+	if ok and next_label != "":
+		r_next.text = T.t(next_label)
 	r_again.visible = ok
 
 func _build_pause() -> void:

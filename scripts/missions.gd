@@ -4,12 +4,14 @@ extends RefCounted
 const P := preload("res://scripts/phys.gd")
 const Parts := preload("res://scripts/parts.gd")
 const T := preload("res://scripts/lang.gd")   # Übersetzung; die meisten Texte übersetzt erst ui.gd beim Anzeigen
+const Bau := preload("res://scripts/issbau.gd")
 
 const LIST := [
 	{"id": "hop", "icon": "🚀", "title": "Erster Flug", "sub": "Bau eine Rakete und flieg ins Weltall – und mit dem Fallschirm zurück.", "need": "space", "build": true},
 	{"id": "orbit", "icon": "🌍", "title": "Rund um die Erde", "sub": "Flieg so schnell zur Seite, dass du nicht mehr runterfällst!", "need": "orbit", "build": true},
 	{"id": "home", "icon": "🔥", "title": "Sicher nach Hause", "sub": "Bremsen, glühen, Fallschirm – und Platsch ins Meer.", "need": "", "build": false},
 	{"id": "iss", "icon": "🛰️", "title": "Besuch bei der ISS", "sub": "Hol die Raumstation ein und dock an.", "need": "", "build": false},
+	{"id": "issbau", "icon": "🏗️", "title": "Wir bauen die ISS", "sub": "Bau die Raumstation Stück für Stück – wie LEGO im Weltall!", "need": "station", "build": true},
 	{"id": "issd", "icon": "🌊", "title": "Die ISS kommt heim", "sub": "Bremse die alte ISS genau zum Punkt Nemo.", "need": "", "build": false},
 	{"id": "moon", "icon": "🌙", "title": "Um den Mond herum", "sub": "Die große Reise: zum Mond und wieder zurück!", "need": "moon", "build": true},
 	{"id": "free", "icon": "✨", "title": "Freies Fliegen", "sub": "Bau, was du willst, und flieg, wohin du willst.", "need": "", "build": true},
@@ -21,6 +23,13 @@ const FACTS := {
 	"iss": ["Die ISS ist so groß wie ein Fußballfeld und fliegt 400 km hoch.", "Seit dem Jahr 2000 wohnen dort immer Astronauten.", "Komischer Trick: Wer tiefer fliegt, ist schneller und holt auf.", "Beim Andocken fliegt man ganz langsam – nur ein paar Zentimeter pro Sekunde."],
 	"issd": ["Die ISS wird um 2030 von einem Bremsschiff nach unten geschoben.", "Sie fällt in den Pazifik beim Punkt Nemo – dem Ort, der am weitesten von allen Menschen entfernt ist.", "Dort liegen schon viele alte Raumschiffe – ein Raumschiff-Friedhof.", "Die meisten Teile verglühen in der Luft wie Sternschnuppen."],
 	"moon": ["Der echte Mond ist 384.000 km weit weg. Die Apollo-Astronauten brauchten 3 Tage dorthin.", "Mit dem richtigen Schwung zieht der Mond die Rakete herum und schickt sie zurück: die freie Rückkehr.", "Vom Mond aus sieht die Erde ganz klein und blau aus.", "Zurück kommt man sehr schnell an – darum glüht der Hitzeschild besonders stark."],
+	"issbau": ["Die ISS ist zu groß und zu schwer für eine Rakete. Darum wurde sie Stück für Stück gebaut – wie LEGO im Weltall.", "Das erste Stück, Sarja, flog 1998 ganz allein ins All – gesteuert von der Erde aus.", "Für die ganze ISS brauchte man über 40 Flüge und ungefähr 13 Jahre.", "Viele Länder bauen zusammen: USA, Russland, Europa, Japan und Kanada. Der Roboterarm kommt aus Kanada.", "Die ISS ist so groß wie ein Fußballfeld und fliegt in 90 Minuten einmal um die Erde.", "Seit November 2000 wohnen immer Menschen auf der ISS."],
+	# Ergebnis nach den einzelnen Teilen
+	"issbau1": ["Die ISS ist zu groß und zu schwer für eine Rakete. Darum wurde sie Stück für Stück gebaut – wie LEGO im Weltall.", "Sarja flog im November 1998 mit einer starken russischen Proton-Rakete.", "Niemand war an Bord – Sarja wurde per Funk von der Erde gesteuert."],
+	"issbau2": ["Unity kam im Dezember 1998 mit dem Space Shuttle Endeavour.", "Unity ist ein Knoten: Dort kann man viele Teile anschließen.", "Die Astronauten setzten Unity mit dem Roboterarm aus Kanada an."],
+	"issbau3": ["Swesda kam im Juli 2000. Darin wohnen die Astronauten: Betten, Küche, Klo.", "Viele Länder bauen zusammen: USA, Russland, Europa, Japan und Kanada. Der Roboterarm kommt aus Kanada."],
+	"issbau4": ["Die großen Solarflügel kamen im Dezember 2000.", "Sie machen aus Sonnenlicht Strom – für Licht, Computer und frische Luft.", "Die ISS ist so groß wie ein Fußballfeld und fliegt in 90 Minuten einmal um die Erde."],
+	"issbau5": ["Die erste Mannschaft kam im November 2000 mit einer Sojus-Kapsel.", "Seit November 2000 wohnen immer Menschen auf der ISS.", "Für die ganze ISS brauchte man über 40 Flüge und ungefähr 13 Jahre."],
 	"free": ["Du kannst alles ausprobieren: Orbit, ISS, Mond!", "Knopf Computer: Der Bordcomputer fliegt dich in den Orbit.", "Tipp auf die Karte für die große Ansicht."],
 }
 const NEMO_PHI := 300.0 * PI / 180.0
@@ -39,11 +48,14 @@ var finished := false
 var S := {}        # Zustand der Mission
 var map_moon := false
 var land_bad := false
+var bau = null     # „Wir bauen die ISS“: Ablauf des gerade geflogenen Teils (issbau.gd)
 
 func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	f = flight; main = main_node; index = i; id = LIST[i].id; design = d
 	map_moon = id == "moon"
 	land_bad = id == "issd"
+	if id == "issbau":
+		bau = Bau.new(self, main.bau_part)
 
 func say(line: String) -> void:
 	f.say(line)
@@ -53,13 +65,18 @@ func finish(ok: bool, icon: String, title: String, facts_key: String, delay := 3
 		return
 	finished = true
 	if ok:
-		main.mark_done(id)
+		if bau:
+			main.bau_done(bau.part)   # Fortschritt pro Teil
+		else:
+			main.mark_done(id)
 	main.get_tree().create_timer(delay).timeout.connect(func(): main.show_result(ok, icon, title, facts_key, index))
 
 func has_auto() -> bool:
-	return id in ["orbit", "moon", "free"]
+	return id in ["orbit", "moon", "free", "issbau"]
 
 func auto_throttle(v) -> float:
+	if bau:
+		return bau.auto_throttle(v)
 	if id == "moon" and asc == "orbit":
 		if phase == "tli":
 			return 1.0
@@ -73,6 +90,8 @@ func auto_warp() -> bool:
 	var v = f.vessel
 	if asc == "coast":
 		return true
+	if bau:
+		return bau.auto_warp()
 	if id == "moon" and asc == "orbit":
 		if phase in ["wait", "coast"]:
 			return true
@@ -149,10 +168,15 @@ func ascent_help(dt: float) -> void:
 	elif asc == "circ":
 		f.sas = "guide"
 		f.objective = "Gas geben, bis der Tiefpunkt aus der Luft raus ist"
+		var pe_goal := P.ATM + 1500.0
+		if bau:   # ISS bauen: Tiefpunkt fast bis zur Station hoch, dann holt man sie gut ein
+			pe_goal = bau.pe_goal()
+			if bau.part > 1:
+				f.objective = "Gas geben, bis der Tiefpunkt hoch genug ist"
 		f.keys_hint = [["Motor 🔥", not thr]]
-		if g.el.pe > P.ATM + 1500.0 or (g.el.pe > P.ATM + 300.0 and g.el.ap > P.ORBIT_ALT + 3000.0):
+		if g.el.pe > pe_goal or (g.el.pe > P.ATM + 300.0 and g.el.ap > P.ORBIT_ALT + 3000.0):
 			asc = "orbit"; f.cut = true; f.sas = "pro"
-			if id != "moon": f.auto = false   # Mondmission: Computer fliegt weiter bis nach Hause
+			if id != "moon" and id != "issbau": f.auto = false   # Mond / ISS bauen: Computer fliegt weiter
 			main.audio.sfx("win"); main.audio.set_music("space")
 			on("orbit", null)
 
@@ -228,6 +252,8 @@ func setup() -> void:
 			f.iss = f.make_iss_body(deg_to_rad(40.0))
 			pad_flight(design)
 			main.get_tree().create_timer(0.3).timeout.connect(func(): say("free"))
+		"issbau":
+			bau.setup()
 
 # =====================================================================
 #  Pro Bild
@@ -241,6 +267,7 @@ func update(dt: float) -> void:
 		"issd": _issd(dt)
 		"moon": _moon(dt)
 		"free": _free(dt)
+		"issbau": bau.update(dt)
 
 func _hop(_dt: float) -> void:
 	if pad_update():
@@ -678,6 +705,8 @@ func on(e: String, d) -> void:
 		"issd":
 			if e == "debris" and d.kind == "iss" and d.survive:
 				f.shake = 1.0
+		"issbau":
+			bau.on(e, d)
 		"moon":
 			if e == "orbit":
 				say("orbit"); phase = "go"
@@ -700,6 +729,8 @@ func on(e: String, d) -> void:
 				std_on(e, d)
 
 func warp_cap() -> float:
+	if bau:
+		return bau.warp_cap()
 	match id:
 		"orbit":
 			return ascent_warp_cap()
@@ -739,6 +770,8 @@ func pred_opts() -> Dictionary:
 	return {}
 
 func hud_extra() -> String:
+	if bau:
+		return bau.hud_extra()
 	if id == "iss" and f.dock.is_empty() and f.vessel != null:
 		return T.t("Abstand ISS  %d km") % int(iss_dist() / 1000.0 * P.ALT_K)
 	return ""

@@ -7,6 +7,8 @@ const Missions := preload("res://scripts/missions.gd")
 const W := preload("res://scripts/world.gd")
 const L := preload("res://scripts/lines.gd")
 const T := preload("res://scripts/lang.gd")
+const Bau := preload("res://scripts/issbau.gd")
+const Station := preload("res://scripts/station.gd")
 
 var world: Node3D
 var flight: Node3D
@@ -19,7 +21,8 @@ var hangar_spin := 0.0
 
 var screen := ""
 var title_sel := 0
-var progress := {"done": {}, "design": {}}
+var progress := {"done": {}, "design": {}, "bau": 0, "bau_next": 1}   # bau: so viele ISS-Teile schon gebaut, bau_next: der nächste
+var bau_part := 1    # „Wir bauen die ISS“: welcher Teil gerade dran ist
 var design := {}
 var hangar_mission := 0
 var hangar_sel := 1
@@ -35,10 +38,16 @@ func _log_fps() -> void:
 	var f := FileAccess.open("user://fps.log", FileAccess.READ_WRITE if FileAccess.file_exists("user://fps.log") else FileAccess.WRITE)
 	if f:
 		f.seek_end()
-		f.store_line("%d %s %s" % [Engine.get_frames_per_second(), RenderingServer.get_current_rendering_driver_name(), RenderingServer.get_current_rendering_method()])
+		var alt := -1
+		if flight and flight.vessel:
+			alt = int(sqrt(flight.vessel.x * flight.vessel.x + flight.vessel.y * flight.vessel.y) - 60000.0)
+		f.store_line("%d %s %s %s alt=%d gpu=%.1fms cpu=%.1fms draws=%d" % [Engine.get_frames_per_second(), RenderingServer.get_current_rendering_method(), screen, get_viewport().get_visible_rect().size, alt,
+			RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
 
 func _ready() -> void:
-	if OS.has_feature("simulator"):   # Messwert für Tests: Bilder pro Sekunde + Renderer -> user://fps.log
+	if OS.has_feature("simulator") or OS.has_feature("mobile"):   # Messwert für Tests: Bilder pro Sekunde + Renderer -> user://fps.log
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 		var t := Timer.new(); t.wait_time = 3.0; t.autostart = true; add_child(t)
 		t.timeout.connect(_log_fps)
 	_load_progress()
@@ -67,6 +76,8 @@ func _load_progress() -> void:
 		if d is Dictionary:
 			progress.done = d.get("done", {})
 			progress.design = _clean_design(d.get("design", {}))
+			progress.bau = clampi(int(d.get("bau", 0)), 0, Bau.COUNT)
+			progress.bau_next = clampi(int(d.get("bau_next", 1)), 1, Bau.COUNT)
 
 ## JSON liefert Zahlen als Kommazahlen – für Stufen brauchen wir ganze Zahlen
 func _clean_design(d) -> Dictionary:
@@ -86,10 +97,42 @@ func _save_progress() -> void:
 func mark_done(id: String) -> void:
 	progress.done[id] = true; _save_progress()
 
+## „Wir bauen die ISS“: Teil p geschafft. Nach Teil 5 ist die Mission fertig (Stern) und es geht wieder bei Teil 1 los.
+func bau_done(p: int) -> void:
+	progress.bau = maxi(int(progress.bau), p)
+	progress.bau_next = p + 1 if p < Bau.COUNT else 1
+	if p >= Bau.COUNT:
+		progress.done["issbau"] = true
+	_save_progress()
+
+func is_bau(i: int) -> bool:
+	return Missions.LIST[i].id == "issbau"
+
 # ---------- Mira ----------
+## Nebenbei-Sätze (Tag/Nacht): unterbrechen Mira nicht, sondern warten, bis sie fertig ist.
+## Passt der Satz nach 12 Sekunden immer noch nicht dazwischen, verfällt er.
+const AMBIENT := ["sunrise", "night"]
+var ambient_wait := ""
+var ambient_until := 0.0
+
 func say(id: String) -> void:
+	if id in AMBIENT and audio.speaking():
+		ambient_wait = id; ambient_until = Time.get_ticks_msec() / 1000.0 + 12.0
+		return
+	if not id in AMBIENT:
+		ambient_wait = ""   # ein wichtiger Satz kommt: alter Nebenbei-Satz passt nicht mehr
 	ui.show_caption(L.text(id))
 	audio.say(id)
+
+func _ambient_tick() -> void:
+	if ambient_wait == "":
+		return
+	if Time.get_ticks_msec() / 1000.0 > ambient_until:
+		ambient_wait = ""
+	elif not audio.speaking():
+		var id := ambient_wait
+		ambient_wait = ""
+		say(id)
 
 # ---------- Bildschirme ----------
 func _world_visible(on: bool) -> void:
@@ -118,6 +161,8 @@ func show_facts() -> void:
 
 func begin_mission(i: int) -> void:
 	title_sel = i
+	if is_bau(i):
+		bau_part = int(progress.bau_next)
 	if Missions.LIST[i].build:
 		open_hangar(i)
 	else:
@@ -132,6 +177,8 @@ func start_flight(i: int, d: Dictionary) -> void:
 	flight.M = M; flight.active = true; flight.paused = false
 	screen = "flight"; ui.show_only("flight"); ui.map_big = false; ui._place_map()
 	ui.m_title.text = "%s %s" % [Missions.LIST[i].icon, T.t(Missions.LIST[i].title)]
+	if is_bau(i):
+		ui.m_title.text += " · " + T.t("Teil %d von 5") % bau_part
 	M.setup()
 	ui.update_hud(flight)
 
@@ -144,7 +191,8 @@ func show_result(ok: bool, icon: String, title: String, facts_key: String, index
 	screen = "result"
 	ui.show_only("result")
 	var facts: Array = Missions.FACTS.get(facts_key, []) if facts_key != "" else []
-	ui.show_result(ok, icon, title, facts, index < Missions.LIST.size() - 1)
+	var next_label := "Nächster Teil ➜" if (is_bau(index) and bau_part < Bau.COUNT) else ""
+	ui.show_result(ok, icon, title, facts, index < Missions.LIST.size() - 1 or next_label != "", next_label)
 	ui.set_meta("ok", ok)
 	if ok:
 		audio.sfx("win")
@@ -173,7 +221,9 @@ func _confetti() -> void:
 
 func result_next() -> void:
 	var ok: bool = ui.get_meta("ok", false)
-	if ok and last_mission < Missions.LIST.size() - 1:
+	if ok and is_bau(last_mission) and bau_part < Bau.COUNT:
+		begin_mission(last_mission)   # nächster Teil der ISS
+	elif ok and last_mission < Missions.LIST.size() - 1:
 		begin_mission(last_mission + 1)
 	elif ok:
 		show_title()
@@ -296,7 +346,7 @@ func refresh_hangar(rebuild: bool) -> void:
 	var sel := _selectable()
 	hangar_sel = clampi(hangar_sel, 0, sel.size() - 1)
 	ui.build_rows(rows, hangar_sel, _row_value, change_row)
-	ui.build_stats(Parts.design_stats(design), Missions.LIST[hangar_mission].need)
+	ui.build_stats(Parts.design_stats(design), Missions.LIST[hangar_mission].need, design.get("payload", ""))
 	ui.set_go_text("Zum Startplatz 🚀")
 	if rebuild or hangar_rocket == null:
 		if hangar_rocket:
@@ -309,19 +359,35 @@ func open_hangar(mi: int) -> void:
 	hangar_mission = mi; screen = "hangar"; hangar_warned = false
 	title_paul.visible = false
 	var need: String = Missions.LIST[mi].need
-	var preset := "moon" if need == "moon" else ("orbit" if need == "orbit" else "hop")
+	var preset := preset_for(need)
 	var d: Dictionary = progress.design if (progress.design is Dictionary and progress.design.has("stages") and Missions.LIST[mi].id != "hop") else Parts.PRESETS[preset]
 	design = d.duplicate(true)
-	if need != "" and Parts.design_stats(design).dv < Parts.NEED[need]:
+	_set_payload()
+	# zu schwache Rakete: gleich die passende Standard-Rakete. Beim ISS-Bauen nicht – da soll man sehen,
+	# dass die schwere Fracht eine stärkere Rakete braucht (Mira sagt dann: Tipp auf ISS-Rakete).
+	if need != "" and Parts.design_stats(design).dv < Parts.NEED[need] and not (is_bau(mi) and progress.design.has("stages")):
 		design = Parts.PRESETS[preset].duplicate(true)
+		_set_payload()
 	flight.clear()
 	_world_visible(false)
 	ui.show_only("hangar"); hangar_sel = 1
+	ui.set_presets(is_bau(mi))
 	refresh_hangar(true)
-	say("hangar"); audio.set_music("werft")
+	say("h_bau%d" % bau_part if is_bau(mi) else "hangar"); audio.set_music("werft")
+
+## Passende Standard-Rakete für das, was die Mission braucht
+static func preset_for(need: String) -> String:
+	return {"moon": "moon", "orbit": "orbit", "station": "iss"}.get(need, "hop")
+
+## Oben auf die Rakete: beim ISS-Bauen das Teil, das hoch soll, sonst die Kapsel
+func _set_payload() -> void:
+	if is_bau(hangar_mission):
+		design.payload = Station.KEYS[bau_part - 1]
+	else:
+		design.erase("payload")
 
 func hangar_preset(key: String) -> void:
-	design = Parts.PRESETS[key].duplicate(true); audio.sfx("snap"); refresh_hangar(true)
+	design = Parts.PRESETS[key].duplicate(true); _set_payload(); audio.sfx("snap"); refresh_hangar(true)
 
 func hangar_launch() -> void:
 	var st := Parts.design_stats(design)
@@ -368,7 +434,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				title_sel = (title_sel + n - 1) % n; ui.build_cards(progress.done, title_sel); audio.sfx("click")
 			elif k == KEY_ENTER or k == KEY_SPACE or k == KEY_KP_ENTER:
 				begin_mission(title_sel)
-			elif k >= KEY_1 and k <= KEY_7:
+			elif k >= KEY_1 and k <= KEY_9 and k - KEY_1 < n:
 				begin_mission(k - KEY_1)
 			elif k == KEY_I:
 				show_facts()
@@ -388,8 +454,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				hangar_launch()
 			elif k == KEY_ESCAPE:
 				show_title()
-			elif k >= KEY_1 and k <= KEY_3:
-				hangar_preset(["hop", "orbit", "moon"][k - KEY_1])
+			elif k >= KEY_1 and k <= KEY_4:
+				hangar_preset(["hop", "orbit", "moon", "iss"][k - KEY_1])
 		"flight":
 			if flight.paused:
 				if k in [KEY_ESCAPE, KEY_ENTER, KEY_SPACE]:
@@ -475,6 +541,7 @@ func _gather_input() -> void:
 # =====================================================================
 var _hud_t := 0.0
 func _process(dt: float) -> void:
+	_ambient_tick()
 	dt = minf(dt, 0.05)
 	var focus := cam.global_position
 	if screen == "hangar":

@@ -44,7 +44,7 @@ func _init(d: Dictionary, parent: Node3D) -> void:
 	for i in design.stages.size():
 		var sg := Parts.build_stage(design.stages[i], design.get("color", 0), i)
 		sg.position.y = yy; yy += sg.get_meta("h"); stack.add_child(sg); stage_nodes.append(sg)
-	cap = Parts.build_capsule(); cap.position.y = yy; stack.add_child(cap)
+	cap = Parts.build_top(design); cap.position.y = yy; stack.add_child(cap)
 	plasma = Parts.make_plasma(); group.add_child(plasma)
 	relayout()
 
@@ -52,7 +52,7 @@ func capsule_only() -> bool:
 	return s >= st.size()
 
 func height() -> float:
-	var hh := Parts.CAPSULE_H
+	var hh := Parts.top_h(design)
 	for i in range(s, st.size()):
 		hh += st[i].h
 	return hh
@@ -65,7 +65,7 @@ func relayout() -> void:
 	stack.position.y = -y0 - h / 2.0
 
 func mass() -> float:
-	var mm := Parts.CAPSULE_MASS
+	var mm := Parts.top_mass(design)
 	for i in range(s, st.size()):
 		mm += st[i].dry + st[i].fuel
 	if boost:
@@ -74,7 +74,10 @@ func mass() -> float:
 
 func cd_a() -> float:
 	if chute_open > 0.0:
-		return 6.0 + chute_open * 110.0
+		# zweistufig wie bei Sojus: erst der kleine Bremsschirm, unter ~60 m/s geht der große Hauptschirm auf
+		var sp := sqrt(vx * vx + vy * vy)
+		var main_open := clampf((60.0 - sp) / 30.0, 0.0, 1.0) * chute_open
+		return 6.0 + chute_open * 110.0 + main_open * 900.0
 	if capsule_only():
 		return 1.3 * PI * Parts.RC * Parts.RC
 	return 0.4 * PI * Parts.RC * Parts.RC * (1.5 if boost else 1.0)
@@ -115,7 +118,7 @@ func thrust(p: float, dt: float) -> float:
 func dv_left() -> float:
 	var dv := 0.0
 	for i in range(s, st.size()):
-		var above := Parts.CAPSULE_MASS
+		var above := Parts.top_mass(design)
 		for j in range(i + 1, st.size()):
 			above += st[j].dry + st[j].fuel
 		var sd: Dictionary = st[i]

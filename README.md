@@ -1,8 +1,21 @@
 # Pauls Raketenwerft
 
 Ein 3D-Raketenspiel für Kinder (Godot 4.7): Rakete bauen, in den Orbit fliegen, die ISS besuchen,
-sie sicher zum Punkt Nemo bringen und einmal um den Mond und zurück. Mira von der Bodenstation
-erklärt dabei Raketenwissenschaft – auf Deutsch oder Englisch.
+sie Stück für Stück selbst bauen, sie sicher zum Punkt Nemo bringen und einmal um den Mond und zurück.
+Mira von der Bodenstation erklärt dabei Raketenwissenschaft – auf Deutsch oder Englisch.
+
+## Missionen
+
+1. 🚀 **Erster Flug** – Rakete bauen, ins Weltall und mit dem Fallschirm zurück
+2. 🌍 **Rund um die Erde** – so schnell zur Seite fliegen, dass man nicht mehr runterfällt
+3. 🔥 **Sicher nach Hause** – bremsen, glühen, Fallschirm, Platsch
+4. 🛰️ **Besuch bei der ISS** – die Raumstation einholen und andocken
+5. 🏗️ **Wir bauen die ISS** – fünf Teile wie beim echten Aufbau 1998–2000: Sarja (fliegt allein in den Orbit),
+   Unity, Swesda, die großen Solarflügel und zum Schluss die erste Mannschaft. Jedes Teil ist schwerer als die
+   Kapsel (dafür gibt es die ISS-Rakete), die Station wächst sichtbar mit, der Fortschritt wird pro Teil gespeichert
+6. 🌊 **Die ISS kommt heim** – die alte ISS genau zum Punkt Nemo bremsen
+7. 🌙 **Um den Mond herum** – zum Mond und mit der freien Rückkehr wieder heim
+8. ✨ **Freies Fliegen** – bauen und fliegen, was man will
 
 ## Selbst bauen
 
@@ -18,6 +31,7 @@ Automatisch: Jeder Push auf `main` baut die App auf GitHub Actions und lädt sie
 
 - `Godot --path . -- --autotest=orbit --speed=6` – Testpilot fliegt eine Mission (`hop`, `orbit`, `moon`, …)
 - `Godot --path . -- --autotest=moon --computer` – nur der Bordcomputer fliegt
+- `Godot --path . -- --autotest=issbau --speed=6` – alle fünf Teile der ISS nacheinander (`--part=3` ab Teil 3, `--only` nur ein Teil)
 - `Godot --path . -- --touchtest` – Wischen und Tippen im Baukasten
 
 ## Herkunft

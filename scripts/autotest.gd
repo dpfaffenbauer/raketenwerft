@@ -1,6 +1,7 @@
 extends Node
 ## Automatischer Testpilot. Start:
 ##   Godot --path . -- --autotest=orbit [--shots=/pfad] [--speed=4] [--lang=en] [--langswitch] [--showtouch]
+## ISS bauen: --autotest=issbau fliegt alle fünf Teile nacheinander (--part=3: ab Teil 3; --only: nur dieser eine Teil)
 ## Fliegt die Mission wie ein Kind mit Knöpfen, schreibt Zustand ins Log,
 ## macht Bildschirmfotos (nur mit Fenster) und beendet sich mit Code 0 (geschafft) oder 1.
 
@@ -20,6 +21,12 @@ var done := false
 var computer_only := false   # --computer: nur den Computer-Knopf drücken, sonst nichts
 var show_touch := false      # --showtouch: Touch-Knöpfe auch ohne Touchscreen zeigen (für Fotos)
 var lang_switch := false     # --langswitch: auf dem Titel per Taste L die Sprache wechseln (Foto) und zurück
+var bau_from := 1            # --part=N: ISS bauen ab Teil N
+var bau_only := false        # --only: nur einen Teil fliegen
+var bau_results := []        # Ergebnis pro geflogenem Teil
+var started_part := 0.0
+var busy := false
+var hangar_t := 0.0
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -29,6 +36,8 @@ func _ready() -> void:
 		if a == "--computer": computer_only = true
 		if a == "--langswitch": lang_switch = true
 		if a == "--showtouch": show_touch = true
+		if a.begins_with("--part="): bau_from = clampi(int(a.substr(7)), 1, 5)
+		if a == "--only": bau_only = true
 	if shots != "":
 		DirAccess.make_dir_recursive_absolute(shots)
 	print("AUTOTEST ", mission)
@@ -40,7 +49,8 @@ func _shot(name: String) -> void:
 	shot_marks[name] = true
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	img.save_png("%s/%02d_%s_%s.png" % [shots, shot_n, mission, name]); shot_n += 1
+	var tag := mission + (str(main.bau_part) if mission == "issbau" else "")
+	img.save_png("%s/%02d_%s_%s.png" % [shots, shot_n, tag, name]); shot_n += 1
 
 func _key(n: String, on: bool) -> void:
 	if on: main.ui.touch.held[n] = true
@@ -97,23 +107,48 @@ func _process(dt: float) -> void:
 		var idx := 0
 		for i in Missions.LIST.size():
 			if Missions.LIST[i].id == mission: idx = i
+		if mission == "issbau":
+			main.progress.bau_next = bau_from
+			main.ui.build_cards(main.progress.done, idx)
+			await _shot("title_card")
 		main.begin_mission(idx)
 		return
 	if not started:
 		return
 	if main.screen == "hangar":
+		if not shot_marks.has("hangar"):
+			hangar_t = t
 		_shot("hangar")
-		if t > 3.0:
+		if t - hangar_t > 2.0:
 			var need: String = Missions.LIST[main.hangar_mission].need
-			main.hangar_preset("moon" if need == "moon" else ("orbit" if need == "orbit" else "hop"))   # immer die passende Standard-Rakete
+			main.hangar_preset(main.preset_for(need))   # immer die passende Standard-Rakete
 			main.hangar_warned = true
 			main.hangar_launch()
 		return
 	if main.screen == "result":
+		if busy:
+			return
 		_shot("result")
-		print("RESULT ", main.ui.get_meta("ok", false), " ", main.ui.r_title.text)
+		var ok: bool = main.ui.get_meta("ok", false)
+		print("RESULT ", ok, " ", main.ui.r_title.text, (" (Teil %d)" % main.bau_part) if mission == "issbau" else "")
+		if mission == "issbau":
+			bau_results.append([main.bau_part, ok])
+			if ok and main.bau_part < 5 and not bau_only:
+				# nächster Teil: Fotos wieder neu, weiter wie ein Kind mit dem Weiter-Knopf
+				busy = true
+				await get_tree().create_timer(1.5).timeout
+				shot_marks = {}; started_part = t; busy = false
+				main.result_next()
+				return
+			var all_ok := ok
+			for r in bau_results:
+				all_ok = all_ok and r[1]
+			print("ISSBAU ", bau_results, " -> ", all_ok)
+			done = true
+			get_tree().create_timer(1.0).timeout.connect(func(): get_tree().quit(0 if all_ok else 1))
+			return
 		done = true
-		get_tree().create_timer(1.0).timeout.connect(func(): get_tree().quit(0 if main.ui.get_meta("ok", false) else 1))
+		get_tree().create_timer(1.0).timeout.connect(func(): get_tree().quit(0 if ok else 1))
 		return
 	if main.screen != "flight" or f.M == null:
 		return
@@ -122,7 +157,7 @@ func _process(dt: float) -> void:
 	if log_t <= 0.0:
 		log_t = 2.0 / Engine.time_scale
 		print("STATE ", JSON.stringify(_state()))
-	if t > (3000.0 if mission == "moon" else 1500.0):
+	if t - started_part > (3000.0 if mission == "moon" else 1500.0):
 		print("TIMEOUT"); done = true; get_tree().quit(2); return
 	var M = f.M
 	var v = f.vessel
@@ -176,6 +211,8 @@ func _process(dt: float) -> void:
 				hold.left = rel.x > 0.3; hold.right = rel.x < -0.3
 				hold.down = rel.y > 0.3; hold.up = rel.y < -0.3
 				hold.fire = absf(rel.x) < 0.5 and absf(rel.y) < 0.5
+		"issbau":
+			_bau_pilot(M, v, st)
 		"issd":
 			if M.phase == "decay": hold.warp = true
 			if M.phase == "burn":
@@ -191,3 +228,39 @@ func _process(dt: float) -> void:
 			if M.phase == "pieces": _shot("truemmer")
 	for n in hold:
 		_key(n, hold[n])
+
+## ISS bauen: wie ein Kind mit Knöpfen (oder nur der Computer-Knopf mit --computer). Andocken mit dem Andock-Piloten.
+func _bau_pilot(M, v, st: Dictionary) -> void:
+	var f = main.flight
+	if not f.dock.is_empty() and not f.dock.done:
+		_shot("andocken")
+		_dock_pilot(f.dock)
+		return
+	if M.phase == "sep" and M.bau.S.get("unfold", 0.0) > 0.98: _shot("sarja")
+	if M.phase == "show":
+		var s_t: float = M.bau.S.get("show_t", 0.0)
+		if main.bau_part == 4 and s_t > 8.0: _shot("fluegel")
+		elif main.bau_part == 5 and not M.bau.S.has("fin") and s_t > 3.0: _shot("paul")
+		elif main.bau_part == 5 and M.bau.S.has("fin") and s_t - M.bau.S.get("fin_t", 0.0) > 3.0: _shot("fertig")
+		elif main.bau_part < 4 and s_t > 2.0: _shot("station")
+	if M.phase == "chase" and v != null and M.iss_dist() < 9000.0: _shot("einholen")
+	if st.get("alt", 0) > 800 and M.asc != "orbit": _shot("aufstieg")
+	if computer_only:
+		if M.phase == "pad" and not f.auto: _tap("auto")
+		return
+	if v == null:
+		return
+	if M.phase == "pad": _tap("fire")
+	elif M.phase == "go" and M.asc in ["", "ascent"]: hold.fire = not f.cut
+	elif M.asc == "coast": hold.warp = true
+	elif M.asc == "circ": hold.fire = not f.cut
+	elif M.phase == "chase": hold.warp = true
+	elif M.phase == "turn":
+		if f.sas != "retro": _tap("down")
+		elif absf(P.ang_diff(atan2(v.vy, v.vx) + PI, v.hd)) < 0.15: hold.fire = true
+
+func _dock_pilot(d: Dictionary) -> void:
+	var rel: Vector3 = d.rel
+	hold.left = rel.x > 0.3; hold.right = rel.x < -0.3
+	hold.down = rel.y > 0.3; hold.up = rel.y < -0.3
+	hold.fire = absf(rel.x) < 0.5 and absf(rel.y) < 0.5
