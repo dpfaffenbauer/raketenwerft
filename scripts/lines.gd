@@ -3,12 +3,15 @@ extends RefCounted
 ## res://audio/voice_en/<id>.mp3 (Englisch) – lokal erzeugt mit Qwen3-TTS, gleiche Stimme.
 
 const T := preload("res://scripts/lang.gd")
+const MT := preload("res://scripts/mond_text.gd")   # Sätze der Mondlandung (eigene Datei)
 
 ## Text eines Satzes in der eingestellten Sprache (fehlt die Übersetzung: Deutsch).
 static func text(id: String) -> String:
 	if T.en() and LINES_EN.has(id):
 		return LINES_EN[id]
-	return LINES.get(id, id)
+	if T.en() and MT.LINES_EN.has(id):
+		return MT.LINES_EN[id]
+	return LINES.get(id, MT.LINES.get(id, id))
 
 ## Pfad der Aufnahme in der eingestellten Sprache.
 static func voice_path(id: String) -> String:

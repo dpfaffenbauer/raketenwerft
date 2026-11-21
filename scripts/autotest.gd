@@ -2,6 +2,7 @@ extends Node
 ## Automatischer Testpilot. Start:
 ##   Godot --path . -- --autotest=orbit [--shots=/pfad] [--speed=4] [--lang=en] [--langswitch] [--showtouch]
 ## ISS bauen: --autotest=issbau fliegt alle fünf Teile nacheinander (--part=3: ab Teil 3; --only: nur dieser eine Teil)
+## Mondlandung: --autotest=landung fliegt alle drei Teile nacheinander (--part=2: ab Teil 2; --only: nur dieser eine Teil)
 ## Fliegt die Mission wie ein Kind mit Knöpfen, schreibt Zustand ins Log,
 ## macht Bildschirmfotos (nur mit Fenster) und beendet sich mit Code 0 (geschafft) oder 1.
 
@@ -49,7 +50,7 @@ func _shot(name: String) -> void:
 	shot_marks[name] = true
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	var tag := mission + (str(main.bau_part) if mission == "issbau" else "")
+	var tag := mission + (str(main.bau_part) if mission == "issbau" else (str(main.ml_part) if mission == "landung" else ""))
 	img.save_png("%s/%02d_%s_%s.png" % [shots, shot_n, tag, name]); shot_n += 1
 
 func _key(n: String, on: bool) -> void:
@@ -111,6 +112,10 @@ func _process(dt: float) -> void:
 			main.progress.bau_next = bau_from
 			main.ui.build_cards(main.progress.done, idx)
 			await _shot("title_card")
+		if mission == "landung":
+			main.progress.ml_next = mini(bau_from, 3)
+			main.ui.build_cards(main.progress.done, idx)
+			await _shot("title_card")
 		main.begin_mission(idx)
 		return
 	if not started:
@@ -130,7 +135,22 @@ func _process(dt: float) -> void:
 			return
 		_shot("result")
 		var ok: bool = main.ui.get_meta("ok", false)
-		print("RESULT ", ok, " ", main.ui.r_title.text, (" (Teil %d)" % main.bau_part) if mission == "issbau" else "")
+		print("RESULT ", ok, " ", main.ui.r_title.text, (" (Teil %d)" % main.bau_part) if mission == "issbau" else ((" (Teil %d)" % main.ml_part) if mission == "landung" else ""))
+		if mission == "landung":
+			bau_results.append([main.ml_part, ok])
+			if ok and main.ml_part < 3 and not bau_only:
+				busy = true
+				await get_tree().create_timer(1.5).timeout
+				shot_marks = {}; started_part = t; busy = false
+				main.result_next()
+				return
+			var all_ok2 := ok
+			for r in bau_results:
+				all_ok2 = all_ok2 and r[1]
+			print("LANDUNG ", bau_results, " -> ", all_ok2)
+			done = true
+			get_tree().create_timer(1.0).timeout.connect(func(): get_tree().quit(0 if all_ok2 else 1))
+			return
 		if mission == "issbau":
 			bau_results.append([main.bau_part, ok])
 			if ok and main.bau_part < 5 and not bau_only:
@@ -157,7 +177,7 @@ func _process(dt: float) -> void:
 	if log_t <= 0.0:
 		log_t = 2.0 / Engine.time_scale
 		print("STATE ", JSON.stringify(_state()))
-	if t - started_part > (3000.0 if mission == "moon" else 1500.0):
+	if t - started_part > {"moon": 3000.0, "landung": 4500.0}.get(mission, 1500.0):
 		print("TIMEOUT"); done = true; get_tree().quit(2); return
 	var M = f.M
 	var v = f.vessel
@@ -213,6 +233,8 @@ func _process(dt: float) -> void:
 				hold.fire = absf(rel.x) < 0.5 and absf(rel.y) < 0.5
 		"issbau":
 			_bau_pilot(M, v, st)
+		"landung":
+			_ml_pilot(M, v, st)
 		"issd":
 			if M.phase == "decay": hold.warp = true
 			if M.phase == "burn":
@@ -264,3 +286,63 @@ func _dock_pilot(d: Dictionary) -> void:
 	hold.left = rel.x > 0.3; hold.right = rel.x < -0.3
 	hold.down = rel.y > 0.3; hold.up = rel.y < -0.3
 	hold.fire = absf(rel.x) < 0.5 and absf(rel.y) < 0.5
+
+## Mondlandung: wie ein Kind mit Knöpfen (oder nur der Computer-Knopf mit --computer)
+func _ml_pilot(M, v, st: Dictionary) -> void:
+	var f = main.flight
+	var ml = M.ml
+	var p: String = M.phase
+	match ml.part:
+		1:
+			if st.get("alt", 0) > 800 and M.asc != "orbit": _shot("aufstieg")
+			if p == "approach": _shot("mond")
+			if p == "loi" and v and v.throttle > 0.0: _shot("bremsen")
+			if p == "captured" and f.t - ml.S.get("cap_t", 0.0) > 2.0: _shot("eingefangen")
+		2:
+			if p == "intro" and t - started_part > 4.0: _shot("orbit_mond")
+			if p == "undock" and ml.S.get("undock_t", 0.0) > 5.0: _shot("abkoppeln")
+			if p == "brake" and f.t - ml.S.get("brake_t", 0.0) > 4.0: _shot("bremsen")
+			var g: Dictionary = ml.S.get("g", {})
+			if p == "descent" and g.get("alt", 9999.0) < 400.0: _shot("anflug")
+			if p == "descent" and g.get("alt", 9999.0) < 18.0: _shot("staub")
+			if p == "landed" and ml.S.get("land_t", 0.0) > 1.5: _shot("gelandet")
+			if p == "eva":
+				var e: String = ml.S.get("eva", "")
+				if e == "ladder" and ml.S.eva_t > 2.5: _shot("leiter")
+				if e == "hop" and ml.S.get("hop_t", -1.0) > 0.7: _shot("huepfen")
+				if e == "flag" and ml.S.eva_t > 3.5: _shot("fahne")
+				if e == "earth" and ml.S.eva_t > 4.0:
+					_shot("erde")
+					if ml.photos == 0: main.touch_tap("view")
+		3:
+			if p == "board" and ml.S.get("board_t", 0.0) > 2.5: _shot("rueckweg")
+			if p == "ascent" and Time.get_ticks_msec() / 1000.0 - ml.S.get("lift_t", 0.0) > 2.5: _shot("start")
+			if p == "ascent" and st.get("alt", 0) > 0 and ml.mrel(v)[0].length() - P.RMOON > 1500.0: _shot("aufstieg_mond")
+			if p == "rdv" and ml.S.get("rdv_t", 0.0) > 8.0: _shot("andocken")
+			if p == "tei": _shot("heimweg")
+			if v and v.heat > 0.4: _shot("gluehen")
+			if v and v.chute: _shot("fallschirm")
+	if computer_only:
+		if not f.auto and v != null and (p == "pad" or (ml.part > 1 and p in ["intro", "board", "wait"])):
+			_tap("auto")
+		return
+	if v == null:
+		return
+	match ml.part:
+		1:
+			if p == "pad": _tap("fire")
+			elif p == "go" and M.asc in ["", "ascent"]: hold.fire = not f.cut
+			elif M.asc == "coast": hold.warp = true
+			elif M.asc == "circ": hold.fire = not f.cut
+			elif M.asc == "orbit":
+				if p in ["wait", "coast", "approach"]: hold.warp = true
+				elif p in ["tli", "loi"]: hold.fire = not f.cut
+		2:
+			if p == "wait": hold.warp = true
+			elif p in ["brake", "descent"]: hold.fire = true
+			elif p == "eva" and ml.S.get("eva", "") == "hop" and ml.S.get("hop_t", 0.0) < 0.0 and ml.S.get("idle_t", 0.0) > 0.8: _tap("fire")
+		3:
+			if p == "ready" and not f.speaking(): _tap("fire")
+			elif p in ["ascent", "circ", "tei"]: hold.fire = not f.cut
+			elif p in ["coast", "tei_wait"]: hold.warp = true
+			elif p == "home": hold.warp = st.get("alt", 0) > 7000 and not v.landed

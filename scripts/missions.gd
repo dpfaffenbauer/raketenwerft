@@ -5,6 +5,7 @@ const P := preload("res://scripts/phys.gd")
 const Parts := preload("res://scripts/parts.gd")
 const T := preload("res://scripts/lang.gd")   # Übersetzung; die meisten Texte übersetzt erst ui.gd beim Anzeigen
 const Bau := preload("res://scripts/issbau.gd")
+const ML := preload("res://scripts/mondlandung.gd")
 
 const LIST := [
 	{"id": "hop", "icon": "🚀", "title": "Erster Flug", "sub": "Bau eine Rakete und flieg ins Weltall – und mit dem Fallschirm zurück.", "need": "space", "build": true},
@@ -14,6 +15,7 @@ const LIST := [
 	{"id": "issbau", "icon": "🏗️", "title": "Wir bauen die ISS", "sub": "Bau die Raumstation Stück für Stück – wie LEGO im Weltall!", "need": "station", "build": true},
 	{"id": "issd", "icon": "🌊", "title": "Die ISS kommt heim", "sub": "Bremse die alte ISS genau zum Punkt Nemo.", "need": "", "build": false},
 	{"id": "moon", "icon": "🌙", "title": "Um den Mond herum", "sub": "Die große Reise: zum Mond und wieder zurück!", "need": "moon", "build": true},
+	{"id": "landung", "icon": "🌕", "title": "Mondlandung", "sub": "Lande auf dem Mond wie Apollo 11 – und flieg wieder heim!", "need": "landing", "build": true},
 	{"id": "free", "icon": "✨", "title": "Freies Fliegen", "sub": "Bau, was du willst, und flieg, wohin du willst.", "need": "", "build": true},
 ]
 const FACTS := {
@@ -30,6 +32,7 @@ const FACTS := {
 	"issbau3": ["Swesda kam im Juli 2000. Darin wohnen die Astronauten: Betten, Küche, Klo.", "Viele Länder bauen zusammen: USA, Russland, Europa, Japan und Kanada. Der Roboterarm kommt aus Kanada."],
 	"issbau4": ["Die großen Solarflügel kamen im Dezember 2000.", "Sie machen aus Sonnenlicht Strom – für Licht, Computer und frische Luft.", "Die ISS ist so groß wie ein Fußballfeld und fliegt in 90 Minuten einmal um die Erde."],
 	"issbau5": ["Die erste Mannschaft kam im November 2000 mit einer Sojus-Kapsel.", "Seit November 2000 wohnen immer Menschen auf der ISS.", "Für die ganze ISS brauchte man über 40 Flüge und ungefähr 13 Jahre."],
+	"landung": ML.FACTS.landung, "landung1": ML.FACTS.landung1, "landung2": ML.FACTS.landung2, "landung3": ML.FACTS.landung3,
 	"free": ["Du kannst alles ausprobieren: Orbit, ISS, Mond!", "Knopf Computer: Der Bordcomputer fliegt dich in den Orbit.", "Tipp auf die Karte für die große Ansicht."],
 }
 const NEMO_PHI := 300.0 * PI / 180.0
@@ -49,6 +52,7 @@ var S := {}        # Zustand der Mission
 var map_moon := false
 var land_bad := false
 var bau = null     # „Wir bauen die ISS“: Ablauf des gerade geflogenen Teils (issbau.gd)
+var ml = null      # „Mondlandung“: Ablauf des gerade geflogenen Teils (mondlandung.gd)
 
 func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	f = flight; main = main_node; index = i; id = LIST[i].id; design = d
@@ -56,6 +60,8 @@ func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	land_bad = id == "issd"
 	if id == "issbau":
 		bau = Bau.new(self, main.bau_part)
+	if id == "landung":
+		ml = ML.new(self, main.ml_part)
 
 func say(line: String) -> void:
 	f.say(line)
@@ -67,16 +73,20 @@ func finish(ok: bool, icon: String, title: String, facts_key: String, delay := 3
 	if ok:
 		if bau:
 			main.bau_done(bau.part)   # Fortschritt pro Teil
+		elif ml:
+			main.ml_done(ml.part)
 		else:
 			main.mark_done(id)
 	main.get_tree().create_timer(delay).timeout.connect(func(): main.show_result(ok, icon, title, facts_key, index))
 
 func has_auto() -> bool:
-	return id in ["orbit", "moon", "free", "issbau"]
+	return id in ["orbit", "moon", "free", "issbau", "landung"]
 
 func auto_throttle(v) -> float:
 	if bau:
 		return bau.auto_throttle(v)
+	if ml:
+		return ml.auto_throttle(v)
 	if id == "moon" and asc == "orbit":
 		if phase == "tli":
 			return 1.0
@@ -92,6 +102,8 @@ func auto_warp() -> bool:
 		return true
 	if bau:
 		return bau.auto_warp()
+	if ml:
+		return ml.auto_warp()
 	if id == "moon" and asc == "orbit":
 		if phase in ["wait", "coast"]:
 			return true
@@ -176,7 +188,7 @@ func ascent_help(dt: float) -> void:
 		f.keys_hint = [["Motor 🔥", not thr]]
 		if g.el.pe > pe_goal or (g.el.pe > P.ATM + 300.0 and g.el.ap > P.ORBIT_ALT + 3000.0):
 			asc = "orbit"; f.cut = true; f.sas = "pro"
-			if id != "moon" and id != "issbau": f.auto = false   # Mond / ISS bauen: Computer fliegt weiter
+			if not id in ["moon", "issbau", "landung"]: f.auto = false   # Mond / ISS bauen / Mondlandung: Computer fliegt weiter
 			main.audio.sfx("win"); main.audio.set_music("space")
 			on("orbit", null)
 
@@ -254,6 +266,8 @@ func setup() -> void:
 			main.get_tree().create_timer(0.3).timeout.connect(func(): say("free"))
 		"issbau":
 			bau.setup()
+		"landung":
+			ml.setup()
 
 # =====================================================================
 #  Pro Bild
@@ -268,6 +282,7 @@ func update(dt: float) -> void:
 		"moon": _moon(dt)
 		"free": _free(dt)
 		"issbau": bau.update(dt)
+		"landung": ml.update(dt)
 
 func _hop(_dt: float) -> void:
 	if pad_update():
@@ -707,6 +722,8 @@ func on(e: String, d) -> void:
 				f.shake = 1.0
 		"issbau":
 			bau.on(e, d)
+		"landung":
+			ml.on(e, d)
 		"moon":
 			if e == "orbit":
 				say("orbit"); phase = "go"
@@ -731,6 +748,8 @@ func on(e: String, d) -> void:
 func warp_cap() -> float:
 	if bau:
 		return bau.warp_cap()
+	if ml:
+		return ml.warp_cap()
 	match id:
 		"orbit":
 			return ascent_warp_cap()
@@ -761,6 +780,8 @@ func warp_cap() -> float:
 	return 1e9
 
 func pred_opts() -> Dictionary:
+	if ml:
+		return ml.pred_opts()
 	if id == "issd":
 		return {"max_t": 20000.0}
 	if id == "moon" and phase in ["tli", "coast", "fix", "return"]:
@@ -772,9 +793,41 @@ func pred_opts() -> Dictionary:
 func hud_extra() -> String:
 	if bau:
 		return bau.hud_extra()
+	if ml:
+		return ml.hud_extra()
 	if id == "iss" and f.dock.is_empty() and f.vessel != null:
 		return T.t("Abstand ISS  %d km") % int(iss_dist() / 1000.0 * P.ALT_K)
 	return ""
+
+# =====================================================================
+#  Haken für die Mondlandung (mondlandung.gd)
+# =====================================================================
+## Steht die Rakete auf dem Mond? Dann hält die Mission sie dort fest (true).
+func surface_step(v, h: float) -> bool:
+	return ml != null and ml.surface_step(v, h)
+
+## Berührt die Rakete den Mond? Weich: gelandet, hart: Bumm (true). Sonst wie immer: zu nah am Mond = Bumm.
+func moon_touch(v, h: float) -> bool:
+	return ml != null and ml.moon_touch(v, h)
+
+## Eigene Kamera (true = schon gesetzt). drag: das Kind wischt gerade, dann gehört ihm die Kamera.
+func camera(dt: float, drag: bool) -> bool:
+	if ml:
+		return ml.camera(dt, drag)
+	return false
+
+## Foto (Tippen aufs Bild oder Taste P) – nur beim Mond
+func photo() -> void:
+	if ml:
+		ml.photo()
+
+## Anzeige oben rechts ersetzen ("" = wie immer)
+func hud_main() -> String:
+	return ml.hud_main() if ml else ""
+
+## Eigene Karte zeichnen (true = gezeichnet)
+func map_custom(c: Control, font: Font) -> bool:
+	return ml != null and ml.map_custom(c, font)
 
 func x_color() -> Color:
 	if id == "issd":
@@ -791,7 +844,7 @@ func map_draw(c: Control, X: Callable, s: float) -> void:
 		c.draw_string(font, lp - Vector2(60, 0), T.t("🎯 Punkt Nemo"),HORIZONTAL_ALIGNMENT_CENTER, 120, 20, Color(1, 0.82, 0.25))
 		if phase == "burn":
 			_marker(c, o, (P.R + 12500.0) * s + 26.0, NEMO_BURN, "hier bremsen", font)
-	if id == "moon" and phase in ["wait", "tli"]:
+	if (id == "moon" or (ml and ml.part == 1)) and phase in ["wait", "tli"]:
 		var o: Vector2 = X.call(0.0, 0.0)
 		_marker(c, o, (P.R + P.ORBIT_ALT) * s + 22.0, moon_window(), "Start zum Mond", font)
 

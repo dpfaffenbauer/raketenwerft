@@ -24,8 +24,10 @@ const PRESETS := {
 	"orbit": {"color": 1, "stages": [{"tanks": 3, "engine": "big", "boosters": 0, "fins": true}, {"tanks": 1, "engine": "vac", "boosters": 0, "fins": false}]},
 	"moon": {"color": 2, "stages": [{"tanks": 4, "engine": "big", "boosters": 2, "fins": true}, {"tanks": 2, "engine": "vac", "boosters": 0, "fins": false}]},
 	"iss": {"color": 3, "stages": [{"tanks": 3, "engine": "big", "boosters": 2, "fins": true}, {"tanks": 2, "engine": "vac", "boosters": 0, "fins": false}]},
+	# Mondlande-Rakete: drei Stufen wie die Saturn V, die schwere Mondfähre und das Mutterschiff oben drauf
+	"apollo": {"color": 5, "stages": [{"tanks": 4, "engine": "big", "boosters": 4, "fins": true}, {"tanks": 2, "engine": "vac", "boosters": 0, "fins": false}, {"tanks": 1, "engine": "vac", "boosters": 0, "fins": false}]},
 }
-const NEED := {"space": 420.0, "orbit": 1150.0, "moon": 1560.0, "station": 1250.0}
+const NEED := {"space": 420.0, "orbit": 1150.0, "moon": 1560.0, "station": 1250.0, "landing": 1720.0}
 ## Fracht statt Kapsel (Mission „Wir bauen die ISS“): Masse in t, Höhe auf der Rakete, Name
 const PAYLOADS := {
 	"zarya": {"mass": 2.4, "h": 7.5, "name": "Sarja"},
@@ -33,6 +35,9 @@ const PAYLOADS := {
 	"zvezda": {"mass": 2.4, "h": 8.0, "name": "Swesda"},
 	"p6": {"mass": 2.0, "h": 6.0, "name": "Solarflügel"},
 	"soyuz": {"mass": CAPSULE_MASS, "h": 4.4, "name": "Sojus-Kapsel"},
+	# Mondlandung (Modelle in mondwelt.gd): Mondfähre + Mutterschiff beim Start, später die Mondfähre allein
+	"apollo": {"mass": 1.8, "h": 10.0, "name": "Apollo", "icon": "🧑‍🚀", "src": "res://scripts/mondwelt.gd"},
+	"lm": {"mass": 0.08, "h": 0.01, "name": "Adler", "icon": "🧑‍🚀", "src": "res://scripts/mondwelt.gd"},
 }
 
 ## Masse und Höhe dessen, was oben auf der Rakete sitzt (Kapsel oder Fracht)
@@ -48,7 +53,7 @@ static func top_h(d: Dictionary) -> float:
 static func build_top(d: Dictionary) -> Node3D:
 	var k: String = d.get("payload", "")
 	if PAYLOADS.has(k):
-		return load("res://scripts/station.gd").payload(k)
+		return load(PAYLOADS[k].get("src", "res://scripts/station.gd")).payload(k)
 	return build_capsule()
 const STAGE_COLORS := [Color(0.9, 0.22, 0.27), Color(0.18, 0.44, 0.88), Color(0.18, 0.75, 0.44), Color(1.0, 0.72, 0.01), Color(0.54, 0.36, 0.96), Color(0.1, 0.1, 0.12)]
 const COLOR_NAMES := ["Rot", "Blau", "Grün", "Gelb", "Lila", "Schwarz"]

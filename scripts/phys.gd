@@ -38,6 +38,11 @@ static func moon_xy(t: float) -> Vector2:
 	var a := moon_angle(t)
 	return Vector2(RM * cos(a), RM * sin(a))  # nur für Anzeige; Physik nutzt Floats
 
+## Geschwindigkeit des Mondes auf seiner Bahn (für alles, was relativ zum Mond fliegt oder steht)
+static func moon_vel(t: float) -> Vector2:
+	var a := moon_angle(t)
+	return Vector2(-sin(a), cos(a)) * WM * RM
+
 static func ang_diff(a: float, b: float) -> float:
 	var d := fmod(a - b, TAU)
 	if d > PI:

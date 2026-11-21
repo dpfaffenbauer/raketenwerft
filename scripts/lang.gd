@@ -6,6 +6,7 @@ extends RefCounted
 ## Für Tests: Godot --path . -- --lang=en   (überschreibt die Einstellung, ohne sie zu speichern)
 
 const SETTINGS := "user://settings.cfg"
+const MT := preload("res://scripts/mond_text.gd")
 
 static var lang := ""
 static var _missing := {}
@@ -48,6 +49,8 @@ static func t(de: String) -> String:
 		return de
 	if EN.has(de):
 		return EN[de]
+	if MT.EN.has(de):   # Texte der Mondlandung
+		return MT.EN[de]
 	if not _missing.has(de) and de.to_lower() != de.to_upper():   # nur Texte mit Buchstaben melden
 		_missing[de] = true
 		print("LANG fehlt: ", de)

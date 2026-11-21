@@ -189,6 +189,8 @@ func build_cards(done: Dictionary, sel: int) -> void:
 		var part := ""
 		if m.id == "issbau":   # ISS bauen: welcher Teil als Nächstes dran ist
 			part = "   " + T.t("Teil %d von 5") % int(main.progress.get("bau_next", 1))
+		elif m.id == "landung":   # Mondlandung: drei Teile
+			part = "   " + T.t("Teil %d von 3") % int(main.progress.get("ml_next", 1))
 		b.text = "%s   %d%s%s\n%s\n%s" % [m.icon, i + 1, "  ⭐" if done.get(m.id, false) else "", part, T.t(m.title), T.t(m.sub)]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -230,7 +232,7 @@ func _build_hangar() -> void:
 	rows_box = VBoxContainer.new(); rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rows_box.add_theme_constant_override("separation", 6); sc.add_child(rows_box)
 	var pre := HFlowContainer.new(); pre.add_theme_constant_override("h_separation", 8); pre.add_theme_constant_override("v_separation", 8)
 	var pre_btns := {}
-	for pk in [["Hüpfer", "hop"], ["Orbit-Rakete", "orbit"], ["Mond-Rakete", "moon"], ["ISS-Rakete", "iss"]]:
+	for pk in [["Hüpfer", "hop"], ["Orbit-Rakete", "orbit"], ["Mond-Rakete", "moon"], ["ISS-Rakete", "iss"], ["Mondlande-Rakete", "apollo"]]:
 		var key: String = pk[1]
 		var pb: Button = _reg(_button(pk[0], func(): main.hangar_preset(key), false, 17))
 		pre.add_child(pb); pre_btns[key] = pb
@@ -250,10 +252,11 @@ func _build_hangar() -> void:
 	hangar_box.add_child(bar)
 
 ## Standard-Raketen zum Antippen: beim ISS-Bauen die ISS-Rakete statt der Orbit-Rakete (die ist mit der schweren Fracht zu schwach)
-func set_presets(bau: bool) -> void:
+func set_presets(bau: bool, ml := false) -> void:
 	var pb: Dictionary = hangar_box.get_meta("presets")
-	pb.orbit.visible = not bau
+	pb.orbit.visible = not bau and not ml
 	pb.iss.visible = bau
+	pb.apollo.visible = ml   # Mondlandung: die große Mondlande-Rakete
 
 func set_go_text(t: String) -> void:
 	(hangar_box.get_meta("go") as Button).text = T.t(t)
@@ -293,6 +296,8 @@ func build_stats(st: Dictionary, need: String, payload := "") -> void:
 	var mk := [[Parts.NEED.space / 2300.0, "🌤"], [Parts.NEED.orbit / 2300.0, "🌍"], [Parts.NEED.moon / 2300.0, "🌙"]]
 	if need == "station":
 		mk[1] = [Parts.NEED.station / 2300.0, "🛰"]
+	elif need == "landing":
+		mk[2] = [Parts.NEED.landing / 2300.0, "🌕"]
 	stats_box.add_child(_bar(clampf(st.dv / 2300.0, 0.0, 1.0), GO, mk))
 	var spacer := Control.new(); spacer.custom_minimum_size = Vector2(0, 26); stats_box.add_child(spacer)
 	stats_box.add_child(_label(T.t("Gewicht: %s t · Höhe: %d m") % [_g(st.mass), int(st.height)], 17, Color(1, 1, 1, 0.85)))
@@ -300,9 +305,9 @@ func build_stats(st: Dictionary, need: String, payload := "") -> void:
 	if not twr_mid:
 		verdict = T.t("❌ Zu schwer – sie hebt nicht ab! Nimm einen großen Motor oder Booster.")
 	elif need != "" and st.dv < Parts.NEED[need]:
-		verdict = T.t("⚠️ Reicht noch nicht %s. Mehr Tanks oder eine zweite Stufe!") % T.t({"space": "bis in den Weltraum", "orbit": "für den Orbit", "moon": "bis zum Mond", "station": "bis zur Raumstation"}[need])
+		verdict = T.t("⚠️ Reicht noch nicht %s. Mehr Tanks oder eine zweite Stufe!") % T.t({"space": "bis in den Weltraum", "orbit": "für den Orbit", "moon": "bis zum Mond", "station": "bis zur Raumstation", "landing": "für die Mondlandung"}[need])
 	elif need != "":
-		verdict = T.t("✅ Super! Die schafft %s.") % T.t({"space": "den Weltraum", "orbit": "den Orbit", "moon": "den Mond", "station": "die Raumstation"}[need])
+		verdict = T.t("✅ Super! Die schafft %s.") % T.t({"space": "den Weltraum", "orbit": "den Orbit", "moon": "den Mond", "station": "die Raumstation", "landing": "die Mondlandung"}[need])
 	else:
 		verdict = T.t("✅ Fertig zum Start!")
 	var vl := _label(verdict, 18); vl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; vl.custom_minimum_size = Vector2(300, 0)
@@ -418,7 +423,10 @@ func update_hud(f) -> void:
 	var landed := false
 	if f.vessel != null and is_same(b, f.vessel):
 		landed = f.vessel.landed
-	if not el.esc and sp > 150.0 and not landed:
+	var ov: String = f.M.hud_main() if f.M else ""   # Mondlandung: Höhe und Tempo über dem Mond
+	if ov != "":
+		s = ov
+	elif not el.esc and sp > 150.0 and not landed:
 		s += "\n" + T.t("▲ Hochpunkt  %s") % ("—" if el.ap > P.RM else P.fmt_km(el.ap) + " km")
 		s += "\n" + T.t("▼ Tiefpunkt  %s") % (T.t("im Boden") if el.pe < 0.0 else P.fmt_km(el.pe) + " km")
 	elif el.esc:
@@ -454,7 +462,7 @@ func update_hud(f) -> void:
 				st += "▶ B  %s\n" % _fuel_bar(sd.b_fuel / sd.b_fuel0)
 		var pk: String = v.design.get("payload", "")
 		if Parts.PAYLOADS.has(pk) and pk != "soyuz":
-			st += "🛰 " + T.t(Parts.PAYLOADS[pk].name) + (" + 🪂" if v.chute else "")
+			st += Parts.PAYLOADS[pk].get("icon", "🛰") + " " + T.t(Parts.PAYLOADS[pk].name) + (" + 🪂" if v.chute else "")
 		else:
 			st += T.t("🧑‍🚀 Kapsel") + (" + 🪂" if v.chute else "")
 	elif f.iss != null and f.iss.get("tug") != null:
@@ -495,17 +503,21 @@ func _draw_navball() -> void:
 		var a := PI + float(i) / 32.0 * PI
 		sky.append(cen + Vector2(cos(a), sin(a)) * rr)
 		ground.append(cen + Vector2(cos(a - PI), sin(a - PI)) * rr)
-	c.draw_colored_polygon(sky, Color(0.25, 0.55, 0.92))
-	c.draw_colored_polygon(ground, Color(0.55, 0.36, 0.2))
+	c.draw_colored_polygon(sky, Color(0.05, 0.06, 0.1) if f.moon_ref else Color(0.25, 0.55, 0.92))
+	c.draw_colored_polygon(ground, Color(0.5, 0.5, 0.48) if f.moon_ref else Color(0.55, 0.36, 0.2))
 	c.draw_line(cen - Vector2(rr, 0), cen + Vector2(rr, 0), Color.WHITE, 3.0)
 	c.draw_arc(cen, rr, 0, TAU, 48, Color(1, 1, 1, 0.7), 4.0)
 	var up: float = atan2(v.y, v.x)
 	var sp: float = sqrt(v.vx * v.vx + v.vy * v.vy)
+	var pro: float = atan2(v.vy, v.vx)
+	if f.moon_ref:   # Mondlandung: alles relativ zum Mond
+		var mc := P.moon_xy(f.t)
+		var mv := P.moon_vel(f.t)
+		up = atan2(v.y - mc.y, v.x - mc.x); pro = atan2(v.vy - mv.y, v.vx - mv.x); sp = Vector2(v.vx - mv.x, v.vy - mv.y).length()
 	var at := func(a: float) -> Vector2:
 		var rel := P.ang_diff(a, up)
 		return cen + Vector2(sin(rel), -cos(rel)) * rr * 0.72
 	if sp > 3.0 and not v.landed:
-		var pro: float = atan2(v.vy, v.vx)
 		var pp: Vector2 = at.call(pro)
 		c.draw_arc(pp, 8, 0, TAU, 20, GO, 3.0)
 		c.draw_line(pp - Vector2(15, 0), pp - Vector2(8, 0), GO, 3.0); c.draw_line(pp + Vector2(8, 0), pp + Vector2(15, 0), GO, 3.0)
@@ -552,6 +564,8 @@ func _draw_map() -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, c.size), Color(0.02, 0.04, 0.11, 0.92), true)
 	c.draw_rect(Rect2(Vector2.ZERO, c.size), Color(1, 1, 1, 0.15), false, 2.0)
 	c.draw_string(font, Vector2(10, 24), T.t("🗺 Karte"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.8))
+	if f.M and f.M.map_custom(c, font):   # Mondlandung: Karte rund um den Mond
+		return
 	var body = f.cam_body()
 	if body == null:
 		return

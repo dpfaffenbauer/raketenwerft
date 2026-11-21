@@ -43,7 +43,7 @@ func _hit(p: Vector2) -> String:
 
 func _press(index: int, p: Vector2) -> bool:
 	var n := _hit(p)
-	touches[index] = {"btn": n, "pos": p}
+	touches[index] = {"btn": n, "pos": p, "start": p, "t": Time.get_ticks_msec()}
 	if n == "":
 		return false
 	if n == "map":
@@ -61,6 +61,10 @@ func _press(index: int, p: Vector2) -> bool:
 func _release(index: int) -> void:
 	if touches.has(index):
 		var n: String = touches[index].btn
+		# kurz aufs Bild getippt (nicht gewischt): „view“ – beim Mond macht das ein Foto
+		if n == "" and touches.size() == 1 and (touches[index].pos as Vector2).distance_to(touches[index].start) < 14.0 \
+				and Time.get_ticks_msec() - int(touches[index].t) < 400:
+			ui.main.touch_tap("view")
 		if n != "":
 			var still := false
 			for k in touches:
@@ -107,6 +111,7 @@ func _input(e: InputEvent) -> void:
 			ui.main.cam_zoom(1.1)
 	elif e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION:
 		if touches.has(-1) and touches[-1].btn == "" and (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			touches[-1].pos = e.position
 			ui.main.cam_drag(e.relative)
 	elif e is InputEventMagnifyGesture:
 		ui.main.cam_zoom(1.0 / e.factor)

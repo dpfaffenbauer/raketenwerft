@@ -9,6 +9,7 @@ const L := preload("res://scripts/lines.gd")
 const T := preload("res://scripts/lang.gd")
 const Bau := preload("res://scripts/issbau.gd")
 const Station := preload("res://scripts/station.gd")
+const ML := preload("res://scripts/mondlandung.gd")
 
 var world: Node3D
 var flight: Node3D
@@ -21,8 +22,9 @@ var hangar_spin := 0.0
 
 var screen := ""
 var title_sel := 0
-var progress := {"done": {}, "design": {}, "bau": 0, "bau_next": 1}   # bau: so viele ISS-Teile schon gebaut, bau_next: der nächste
+var progress := {"done": {}, "design": {}, "bau": 0, "bau_next": 1, "ml_next": 1}   # bau: so viele ISS-Teile schon gebaut, bau_next: der nächste; ml_next: nächster Teil der Mondlandung
 var bau_part := 1    # „Wir bauen die ISS“: welcher Teil gerade dran ist
+var ml_part := 1     # „Mondlandung“: welcher Teil gerade dran ist (1 Flug zum Mond, 2 Landung, 3 Heimflug)
 var design := {}
 var hangar_mission := 0
 var hangar_sel := 1
@@ -78,6 +80,7 @@ func _load_progress() -> void:
 			progress.design = _clean_design(d.get("design", {}))
 			progress.bau = clampi(int(d.get("bau", 0)), 0, Bau.COUNT)
 			progress.bau_next = clampi(int(d.get("bau_next", 1)), 1, Bau.COUNT)
+			progress.ml_next = clampi(int(d.get("ml_next", 1)), 1, ML.COUNT)
 
 ## JSON liefert Zahlen als Kommazahlen – für Stufen brauchen wir ganze Zahlen
 func _clean_design(d) -> Dictionary:
@@ -107,6 +110,16 @@ func bau_done(p: int) -> void:
 
 func is_bau(i: int) -> bool:
 	return Missions.LIST[i].id == "issbau"
+
+## „Mondlandung“: Teil p geschafft. Nach dem Heimflug (Teil 3) gibt es den Stern, danach geht es wieder bei Teil 1 los.
+func ml_done(p: int) -> void:
+	progress.ml_next = p + 1 if p < ML.COUNT else 1
+	if p >= ML.COUNT:
+		progress.done["landung"] = true
+	_save_progress()
+
+func is_ml(i: int) -> bool:
+	return Missions.LIST[i].id == "landung"
 
 # ---------- Mira ----------
 ## Nebenbei-Sätze (Tag/Nacht): unterbrechen Mira nicht, sondern warten, bis sie fertig ist.
@@ -163,7 +176,9 @@ func begin_mission(i: int) -> void:
 	title_sel = i
 	if is_bau(i):
 		bau_part = int(progress.bau_next)
-	if Missions.LIST[i].build:
+	if is_ml(i):
+		ml_part = int(progress.ml_next)
+	if Missions.LIST[i].build and not (is_ml(i) and ml_part > 1):   # Mondlandung: nur Teil 1 startet in der Werft
 		open_hangar(i)
 	else:
 		start_flight(i, {})
@@ -179,6 +194,8 @@ func start_flight(i: int, d: Dictionary) -> void:
 	ui.m_title.text = "%s %s" % [Missions.LIST[i].icon, T.t(Missions.LIST[i].title)]
 	if is_bau(i):
 		ui.m_title.text += " · " + T.t("Teil %d von 5") % bau_part
+	if is_ml(i):
+		ui.m_title.text += " · " + T.t("Teil %d von 3") % ml_part
 	M.setup()
 	ui.update_hud(flight)
 
@@ -191,7 +208,7 @@ func show_result(ok: bool, icon: String, title: String, facts_key: String, index
 	screen = "result"
 	ui.show_only("result")
 	var facts: Array = Missions.FACTS.get(facts_key, []) if facts_key != "" else []
-	var next_label := "Nächster Teil ➜" if (is_bau(index) and bau_part < Bau.COUNT) else ""
+	var next_label := "Nächster Teil ➜" if ((is_bau(index) and bau_part < Bau.COUNT) or (is_ml(index) and ml_part < ML.COUNT)) else ""
 	ui.show_result(ok, icon, title, facts, index < Missions.LIST.size() - 1 or next_label != "", next_label)
 	ui.set_meta("ok", ok)
 	if ok:
@@ -223,6 +240,8 @@ func result_next() -> void:
 	var ok: bool = ui.get_meta("ok", false)
 	if ok and is_bau(last_mission) and bau_part < Bau.COUNT:
 		begin_mission(last_mission)   # nächster Teil der ISS
+	elif ok and is_ml(last_mission) and ml_part < ML.COUNT:
+		begin_mission(last_mission)   # nächster Teil der Mondlandung
 	elif ok and last_mission < Missions.LIST.size() - 1:
 		begin_mission(last_mission + 1)
 	elif ok:
@@ -371,18 +390,20 @@ func open_hangar(mi: int) -> void:
 	flight.clear()
 	_world_visible(false)
 	ui.show_only("hangar"); hangar_sel = 1
-	ui.set_presets(is_bau(mi))
+	ui.set_presets(is_bau(mi), is_ml(mi))
 	refresh_hangar(true)
-	say("h_bau%d" % bau_part if is_bau(mi) else "hangar"); audio.set_music("werft")
+	say("h_bau%d" % bau_part if is_bau(mi) else ("ml_h1" if is_ml(mi) else "hangar")); audio.set_music("werft")
 
 ## Passende Standard-Rakete für das, was die Mission braucht
 static func preset_for(need: String) -> String:
-	return {"moon": "moon", "orbit": "orbit", "station": "iss"}.get(need, "hop")
+	return {"moon": "moon", "orbit": "orbit", "station": "iss", "landing": "apollo"}.get(need, "hop")
 
 ## Oben auf die Rakete: beim ISS-Bauen das Teil, das hoch soll, sonst die Kapsel
 func _set_payload() -> void:
 	if is_bau(hangar_mission):
 		design.payload = Station.KEYS[bau_part - 1]
+	elif is_ml(hangar_mission):
+		design.payload = "apollo"   # oben drauf: Mondfähre und Mutterschiff
 	else:
 		design.erase("payload")
 
@@ -457,8 +478,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				hangar_launch()
 			elif k == KEY_ESCAPE:
 				show_title()
-			elif k >= KEY_1 and k <= KEY_4:
-				hangar_preset(["hop", "orbit", "moon", "iss"][k - KEY_1])
+			elif k >= KEY_1 and k <= KEY_5:
+				hangar_preset(["hop", "orbit", "moon", "iss", "apollo"][k - KEY_1])
 		"flight":
 			if flight.paused:
 				if k in [KEY_ESCAPE, KEY_ENTER, KEY_SPACE]:
@@ -472,6 +493,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				ui.sci_on = not ui.sci_on; audio.sfx("click")
 			if k == KEY_C:
 				_next_cam()
+			if k == KEY_P and flight.M:
+				flight.M.photo()   # Foto (beim Mond)
 			if k == KEY_SPACE:
 				flight.pressed["fire"] = true
 			if not flight.dock.is_empty():
@@ -535,6 +558,8 @@ func _gather_input() -> void:
 			"down":
 				if flight.dock.is_empty(): flight.sas = "retro"
 			"cam": _next_cam()
+			"view":   # kurz auf das Bild getippt: beim Mond ein Foto
+				if flight.M: flight.M.photo()
 			"auto": _toggle_auto()
 			"sci": ui.sci_on = not ui.sci_on
 	touch_taps.clear()

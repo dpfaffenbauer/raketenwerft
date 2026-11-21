@@ -14,8 +14,13 @@ Mira von der Bodenstation erklärt dabei Raketenwissenschaft – auf Deutsch ode
    Unity, Swesda, die großen Solarflügel und zum Schluss die erste Mannschaft. Jedes Teil ist schwerer als die
    Kapsel (dafür gibt es die ISS-Rakete), die Station wächst sichtbar mit, der Fortschritt wird pro Teil gespeichert
 6. 🌊 **Die ISS kommt heim** – die alte ISS genau zum Punkt Nemo bremsen
-7. 🌙 **Um den Mond herum** – zum Mond und mit der freien Rückkehr wieder heim
-8. ✨ **Freies Fliegen** – bauen und fliegen, was man will
+7. 🌙 **Um den Mond herum** – zum Mond und mit der freien Rückkehr wieder heim. Beim Mond läuft die Zeit langsamer:
+   Krater, die Rückseite, Funkstille hinter dem Mond, der Erdaufgang wie bei Apollo 8 – und Fotos per Tippen aufs Bild
+8. 🌕 **Mondlandung** – wie Apollo 11, in drei Teilen: (1) mit der Mondlande-Rakete zum Mond fliegen und dort bremsen,
+   bis der Mond einen einfängt, (2) mit der Mondfähre „Adler“ landen (Motor halten = bremsen, der Computer hält sie gerade),
+   aussteigen, hüpfen, Fahne aufstellen, Fußspuren, die Erde am schwarzen Himmel, (3) vom Mond starten (die Unterstufe
+   bleibt stehen), am Mutterschiff andocken, heimfliegen, Fallschirm, Platsch. Der Bordcomputer kann alles allein fliegen
+9. ✨ **Freies Fliegen** – bauen und fliegen, was man will
 
 ## Selbst bauen
 
@@ -32,10 +37,11 @@ Automatisch: Jeder Push auf `main` baut die App auf GitHub Actions und lädt sie
 - `Godot --path . -- --autotest=orbit --speed=6` – Testpilot fliegt eine Mission (`hop`, `orbit`, `moon`, …)
 - `Godot --path . -- --autotest=moon --computer` – nur der Bordcomputer fliegt
 - `Godot --path . -- --autotest=issbau --speed=6` – alle fünf Teile der ISS nacheinander (`--part=3` ab Teil 3, `--only` nur ein Teil)
+- `Godot --path . -- --autotest=landung --speed=6` – alle drei Teile der Mondlandung (`--part=2` ab Teil 2, `--only` nur ein Teil, `--computer` nur der Bordcomputer)
 - `Godot --path . -- --touchtest` – Wischen und Tippen im Baukasten
 
 ## Herkunft
 
-Code, 3D-Modelle (Blender-Skript `tools/make_models.py`) und Geräusche (`tools/make_sfx.py`) sind selbst erzeugt.
+Code, 3D-Modelle (Blender-Skripte `tools/make_models.py` und `tools/make_lander.py`) und Geräusche (`tools/make_sfx.py`) sind selbst erzeugt.
 Miras Stimme ist eine KI-Stimme (Qwen3-TTS, per Beschreibung entworfen). Schriften: Baloo 2 und eine
 Teilmenge von Noto Color Emoji, beide SIL Open Font License (`fonts/`).

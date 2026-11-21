@@ -60,6 +60,7 @@ var backdrop := Vector2.INF  # Punkt, der hinter der Rakete im Bild sein soll
 var dragging := false
 var drag_t := -100.0         # wann zuletzt mit dem Finger gewischt wurde: dann gehört die Kamera kurz dem Kind
 var bd_k := 1.0              # wie stark die Kamera gerade dem Hintergrund-Punkt folgt (0 beim Wischen)
+var moon_ref := false        # Mondlandung: Kamera, Richtungsanzeige und Lage beziehen sich auf den Mond
 const DRAG_HOLD := 5.0       # so lange (s) nach dem letzten Wischen bleibt die Kamera, wo das Kind sie hingedreht hat
 const CAM_MODES := [
 	{"name": "Seite", "yaw": 0.0, "pitch": 0.1, "k": 1.0},
@@ -206,7 +207,9 @@ func clear() -> void:
 	said_once = {}; sci = {"q_max": 0.0}; max_alt = 0.0; day_was = -1; cam_target = null; countdown = -1.0; stage_timer = 0.0; drop_timer = 0.0
 	max_throttle = 1.0; show_guide = false; guide_hd = NAN; lock_engine = false; iss_heat = 0.0; landing = {}; crash = ""
 	smoke.emitting = false; launch_cloud.emitting = false; sparks.emitting = false
-	backdrop = Vector2.INF; bd_k = 1.0; drag_t = -100.0
+	backdrop = Vector2.INF; bd_k = 1.0; drag_t = -100.0; moon_ref = false
+	for n in get_tree().get_nodes_in_group("flight_props"):   # eigene 3D-Teile der Missionen (z. B. Mondboden, Fahne)
+		n.queue_free()
 	keys_hint = []; objective = ""; t = 0.0; P.moon_theta0 = 1.2; map_moon = false
 	main.audio.engine(0, 0); main.audio.wind(0, 0)
 
@@ -343,6 +346,8 @@ func cam_body():
 
 func step_vessel(v: Vessel, h: float) -> void:
 	if v.landed:
+		if M and M.surface_step(v, h):   # steht auf dem Mond (Mondlandung)
+			return
 		if v.on_pad and v.throttle > 0.0:
 			var fth := v.thrust(1.0, h)
 			if fth > v.mass() * P.G0 * 1.02:
@@ -376,6 +381,8 @@ func step_vessel(v: Vessel, h: float) -> void:
 	v.g_max = maxf(v.g_max, v.g_load)
 	v.vx += ax * h; v.vy += ay * h
 	v.x += v.vx * h; v.y += v.vy * h
+	if dm < P.RMOON + v.h + 2.0 and M and M.moon_touch(v, h):   # Aufsetzen auf dem Mond (Mondlandung)
+		return
 	if dm < P.RMOON + 2.0:
 		crash = "moon"; return
 	var rb := sqrt(pow(v.x - dx * v.h / 2.0, 2.0) + pow(v.y - dy * v.h / 2.0, 2.0))
@@ -703,6 +710,9 @@ func attitude(v: Vessel, dt: float) -> void:
 	var up := atan2(v.y, v.x)
 	var pro := atan2(v.vy, v.vx)
 	var sp := sqrt(v.vx * v.vx + v.vy * v.vy)
+	if moon_ref:   # beim Mond: vorwärts und zurück relativ zum Mond
+		var mv := P.moon_vel(t)
+		pro = atan2(v.vy - mv.y, v.vx - mv.x); sp = Vector2(v.vx - mv.x, v.vy - mv.y).length()
 	if (inp.left or inp.right) and not v.capsule_only():
 		v.hd += (1.0 if inp.right else -1.0) * rate * dt
 		sas = "hold"; hold = v.hd; auto = false; last_steer = Time.get_ticks_msec() / 1000.0
@@ -766,7 +776,7 @@ func warp_cap() -> float:
 	elif alt < P.ATM:
 		cap = 1.0 if (v != null and v.landed) else 4.0
 	elif dm < 25000.0:
-		cap = 10.0
+		cap = 60.0 if moon_ref else 10.0
 	elif dm < 45000.0:
 		cap = 30.0
 	elif dm < 120000.0:
@@ -989,17 +999,20 @@ func update_camera(dt: float) -> void:
 	if not dock.is_empty():
 		_dock_camera(); return
 	var drag_on := drag_active()
+	if M and M.camera(dt, drag_on):   # eigene Kameraführung der Mission (z. B. auf dem Mond)
+		return
 	var b = cam_body()
 	if b == null:
 		return
 	var tx: float = b.x
 	var ty: float = b.y
+	var fr := cam_frame(tx, ty)
+	var u: Vector3 = fr[0]
+	var e: Vector3 = fr[1]
+	var n: Vector3 = fr[2]
 	var r := sqrt(tx * tx + ty * ty)
-	var u := Vector3(tx / r, ty / r, 0)
-	var e := Vector3(-u.y, u.x, 0)
-	var n := Vector3(0, 0, 1)
 	var auto_p := 0.0
-	if cam_mode <= 1 and not dragging:
+	if cam_mode <= 1 and not dragging and not moon_ref:
 		auto_p = 0.42 * smoothstep(P.ATM * 0.6, P.ATM * 3.0, r - P.R) * (1.0 - smoothstep(120000.0, 200000.0, r))
 	var pitch := clampf(cpi + auto_p, -1.4, 1.45)
 	var off := (n * (-cos(cy) * cos(pitch)) + e * (sin(cy) * cos(pitch)) + u * sin(pitch)) * cd
@@ -1012,14 +1025,27 @@ func update_camera(dt: float) -> void:
 		var bpos := target + Vector3(bdir.x, bdir.y, 0.35) * cd
 		var k2 := smoothstep(0.0, 1.0, bd_k)
 		pos = target + (off.lerp(bpos - target, k2)).normalized() * off.length()
-	var pr := pos.length()
-	if pr < P.R + 3.0:
-		pos = pos * ((P.R + 3.0) / pr)
+	var cc: Vector3 = fr[3]
+	var body_r: float = P.RMOON + 1.5 if moon_ref else P.R + 3.0
+	var pr := (pos - cc).length()
+	if pr < body_r:
+		pos = cc + (pos - cc) * (body_r / pr)
 	if shake > 0.0:
 		var s := shake * minf(1.0, cd / 40.0)
 		pos += Vector3(randf_range(-0.5, 0.5), randf_range(-0.5, 0.5), randf_range(-0.5, 0.5)) * s
 	cam.look_at_from_position(pos, target, u)
 	cam.near = clampf(cd * 0.01, 0.2, 50.0)
+
+## Bezugssystem der Kamera um einen Punkt: [oben, seitlich, aus der Bahnebene, Mittelpunkt des Himmelskörpers].
+## Normal ist das die Erde, bei der Mondlandung (moon_ref) der Mond.
+func cam_frame(tx: float, ty: float) -> Array:
+	var cc := Vector3.ZERO
+	if moon_ref:
+		var mc := P.moon_xy(t)
+		cc = Vector3(mc.x, mc.y, 0)
+	var rel := Vector3(tx, ty, 0) - cc
+	var u := rel / maxf(rel.length(), 0.001)
+	return [u, Vector3(-u.y, u.x, 0), Vector3(0, 0, 1), cc]
 
 ## Wischt das Kind gerade (oder vor kurzem) mit dem Finger die Kamera herum?
 func drag_active() -> bool:
@@ -1030,16 +1056,14 @@ func cam_from_view() -> void:
 	var b = cam_body()
 	if b == null or cam == null:
 		return
-	var u := Vector3(b.x, b.y, 0).normalized()
-	var e := Vector3(-u.y, u.x, 0)
-	var n := Vector3(0, 0, 1)
+	var fr := cam_frame(b.x, b.y)
 	var d: Vector3 = cam.global_position - Vector3(b.x, b.y, 0)
 	var dist := d.length()
 	if dist < 0.01:
 		return
 	d /= dist
-	cam_pitch = asin(clampf(d.dot(u), -1.0, 1.0))
-	cam_yaw = atan2(d.dot(e), -d.dot(n))
+	cam_pitch = asin(clampf(d.dot(fr[0]), -1.0, 1.0))
+	cam_yaw = atan2(d.dot(fr[1]), -d.dot(fr[2]))
 	cy = cam_yaw; cpi = cam_pitch
 	cam_dist = clampf(dist, 8.0, 3.0e5); cd = cam_dist
 	bd_k = 0.0
