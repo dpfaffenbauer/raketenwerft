@@ -422,8 +422,8 @@ func _update1(dt: float) -> void:
 		"tli":
 			f.objective = "Gas geben – der Bordcomputer sagt, wann es reicht"; f.keys_hint = [["Motor 🔥", v.throttle == 0.0]]
 			var m_alt: float = p.get("moon_min", INF) - P.RMOON
-			if f.auto:
-				f.max_throttle = 0.15 if (m_alt < 80000.0 or p.has("moon_hit")) else 1.0
+			# kurz vor dem Ziel nimmt der Bordcomputer Gas weg (auch wenn Paul den Knopf hält), damit es genau passt
+			f.max_throttle = 0.15 if (m_alt < 80000.0 or p.has("moon_hit")) else 1.0
 			if p.has("moon_min") and not p.has("moon_hit") and v.throttle > 0.0 and ((m_alt < 26000.0 and m_alt > 7000.0 and p.get("back", false)) or (m_alt < 12000.0 and m_alt > 7000.0)):
 				M.phase = "coast"; f.cut = true; say("moon4"); M.main.audio.sfx("win"); S.coast_at = f.t; f.max_throttle = 1.0
 			if P.ang_diff(phi, M.moon_window()) > 0.5 and v.throttle == 0.0 and not p.get("left_earth", false):
@@ -435,20 +435,30 @@ func _update1(dt: float) -> void:
 			f.keys_hint = [["⏩ halten", not f.inp.warp]]
 			if f.t - S.get("coast_at", 0.0) > 8.0 and not S.has("c5"):
 				S.c5 = true; say("moon5")
-			if f.auto and dm > 120000.0 and sqrt(v.x * v.x + v.y * v.y) - P.R > 60000.0 and not p.is_empty():
+			# Kurskorrektur unterwegs macht immer der Bordcomputer (er übernimmt dafür kurz, wenn Paul selbst fliegt)
+			# (bis kurz vor dem Mond: zum Einfangen soll der tiefste Punkt nicht zu tief und nicht zu hoch sein)
+			if dm > 70000.0 and sqrt(v.x * v.x + v.y * v.y) - P.R > 60000.0 and not p.is_empty():
 				var ma2: float = p.get("moon_min", INF) - P.RMOON
-				M._auto_mcc(dt, p.get("back", false) and not p.has("moon_hit") and ma2 > 5000.0 and ma2 < 28000.0)
-			elif S.get("mcc_burn", false) or M.S.get("mcc_burn", false):
+				# (mit etwas Spielraum, wenn schon einmal korrigiert wurde: sonst rechnet er ständig neu)
+				var lo := 6000.0 if S.get("mcc_once", false) else 8000.0
+				var hi := 27000.0 if S.get("mcc_once", false) else 24000.0
+				M._auto_mcc(dt, not p.has("moon_hit") and ma2 > lo and ma2 < hi)
+				if M.S.get("mcc_burn", false):
+					S.mcc_once = true
+			elif M.S.get("mcc_burn", false):
 				M._auto_mcc(dt, true)
+			_computer_helps(M.S.get("mcc_burn", false))
 			if dm < 55000.0:
 				M.phase = "approach"; f.moon_ref = true; M.map_moon = false
 				M._auto_mcc(dt, true)
+				_computer_helps(false)
 				f.cam_base = 16.0; f.set_cam_mode(2)
 				say("ml1_near")
 		"approach", "loi":
 			_loi(dt, v, dm)
 		"captured":
 			f.objective = "Wir fliegen um den Mond! 🌕"; f.keys_hint = []
+			f.backdrop = P.moon_xy(f.t)
 			f.sas = "guide"; f.guide_hd = _moon_pro(v)
 			f.cam_yaw += dt * 0.05
 			if not _talk() and f.t - S.cap_t > 3.0:
@@ -464,12 +474,24 @@ func _loi(_dt: float, v, dm: float) -> void:
 	var tpe := -rr.dot(w) / maxf(w.length_squared(), 1e-6)   # Zeit bis zum mondnächsten Punkt
 	S.tpe = tpe
 	var retro := atan2(-w.y, -w.x)
-	f.backdrop = Vector2.INF
+	f.backdrop = P.moon_xy(f.t)   # der Mond hinter der Rakete im Bild
 	if M.phase == "approach":
 		f.objective = "Gleich beim Mond – bereit zum Bremsen"
 		f.keys_hint = [["⏩ halten", not f.inp.warp]]
-		f.sas = "guide"; f.guide_hd = retro
-		if tpe < 7.0:
+		# Führt die Bahn zu nah am Mond vorbei (oder hinein), hebt der Bordcomputer sie vorher ein bisschen an
+		var too_low: bool = el.peri < 6000.0 and tpe > 20.0
+		if too_low or (S.get("raise", false) and el.peri < 9000.0 and tpe > 20.0):
+			var out := (rr - w * (rr.dot(w) / maxf(w.length_squared(), 1e-6))).normalized()
+			S.raise = true
+			f.sas = "guide"; f.guide_hd = atan2(out.y, out.x); f.max_throttle = 0.2
+			_computer_helps(true)
+		else:
+			if S.get("raise", false):
+				S.raise = false; f.max_throttle = 1.0; _computer_helps(false)
+			f.sas = "guide"; f.guide_hd = retro
+		if tpe < 4.0:
+			if S.get("raise", false):
+				S.raise = false; f.max_throttle = 1.0; _computer_helps(false)
 			M.phase = "loi"; say("ml1_brake"); M.main.audio.sfx("ding"); S.loi_t = f.t
 		return
 	f.sas = "guide"; f.guide_hd = retro
@@ -484,10 +506,17 @@ func _loi(_dt: float, v, dm: float) -> void:
 	if not el.esc and el.peri <= 1500.0 and v.throttle > 0.0:
 		f.cut = true   # nicht zu viel: sonst kracht es in den Mond
 	var empty: bool = v.capsule_only() or v.all_empty()
-	if (tpe < -40.0 and el.esc and dm > 30000.0) or (empty and el.esc):
+	if (tpe < -40.0 and el.esc and dm > 30000.0) or (empty and v.throttle > 0.0 and not M.phase == "captured"):
 		M.phase = "missed"
 		say("ml1_nofuel" if empty else "ml1_missed"); M.main.audio.sfx("sad")
 		M.finish(false, "🌙", "Vorbeigeflogen – nächstes Mal am Mond bremsen!", "", 6.0)
+
+## Der Bordcomputer übernimmt kurz (z. B. für eine Kurskorrektur), auch wenn Paul selbst fliegt
+func _computer_helps(on: bool) -> void:
+	if on and not f.auto:
+		f.auto = true; S.helper = true
+	elif not on and S.get("helper", false):
+		f.auto = false; S.helper = false
 
 func _moon_pro(v) -> float:
 	var w: Vector2 = mrel(v)[1]
@@ -1046,7 +1075,7 @@ func auto_throttle(v) -> float:
 				return f.autopilot_ascent(v)
 			if M.phase == "tli":
 				return 1.0
-			if M.phase == "loi":
+			if M.phase == "loi" or (M.phase == "approach" and S.get("raise", false)):
 				return 1.0 if absf(P.ang_diff(f.guide_hd, v.hd)) < 0.2 else 0.0
 			return 1.0 if M.S.get("mcc_burn", false) else 0.0
 		2:
@@ -1207,14 +1236,14 @@ func _cam_lift(dt: float) -> bool:
 	var sgn: float = S.get("sgn", 1.0)
 	var xf: Transform3D = (S.site as Node3D).global_transform
 	var v = f.vessel
-	var pos := Vector3(-sgn * 11.0, 1.6, -15.0)
+	var pos := Vector3(-sgn * 16.0, 2.0, -22.0)
 	var look := Vector3(0.0, 2.6, -1.0)
 	if M.phase == "board" and S.has("paul") and is_instance_valid(S.paul):
 		var pp: Vector3 = (S.paul as Node3D).position
 		pos = pp + Vector3(-sgn * 5.0, 1.8, -5.0); look = pp + Vector3(sgn * 0.5, 0.8, 0.5)
 	if M.phase == "ascent" and v != null:
 		var vl: Vector3 = xf.affine_inverse() * Vector3(v.x, v.y, 0)
-		look = look.lerp(vl * 0.55, clampf((vl.y - 2.0) / 6.0, 0.0, 1.0))   # Boden mit der Startrampe bleibt unten im Bild
+		look.y = clampf(vl.y * 0.35, 2.6, 9.0)   # Boden mit der Unterstufe bleibt im Bild, die Fähre steigt oben hinaus
 	MW.smooth_cam(f, S, xf.origin, xf * pos, xf * look, xf.basis.y, dt, 2.0)
 	return true
 

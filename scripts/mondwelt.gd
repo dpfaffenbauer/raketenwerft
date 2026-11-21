@@ -237,11 +237,12 @@ void fragment(){
 	float dist = length(VERTEX);
 	vec3 p = normalize(mdir);
 	// dieselbe Färbung wie die Mondkugel von weitem
-	float n = snoise(p * 3.0) * 0.5 + snoise(p * 9.0) * 0.25 + snoise(p * 30.0) * 0.12 + snoise(p * 120.0) * 0.06;
+	// (etwas sparsamer als die Kugel: die feinsten Rausch-Stufen übernehmen hier die Krater-Texturen – schont das iPad)
+	float n = snoise(p * 3.0) * 0.5 + snoise(p * 9.0) * 0.25 + snoise(p * 30.0) * 0.12;
 	float maria = smoothstep(0.05, 0.35, snoise(p * 1.4 + 3.0));
 	vec3 col = mix(vec3(0.66, 0.65, 0.63), vec3(0.36, 0.36, 0.37), maria) * (0.85 + 0.3 * n);
-	float cr = 1.0 - abs(snoise(p * 16.0)); float cr2 = 1.0 - abs(snoise(p * 55.0));
-	col *= 0.9 + 0.14 * pow(cr, 8.0) + 0.08 * pow(cr2, 10.0);
+	float cr = 1.0 - abs(snoise(p * 16.0));
+	col *= 0.9 + 0.14 * pow(cr, 8.0);
 	vec3 far_col = col * (0.015 + 1.15 * max(dot(p, sun_dir), 0.0));
 	// Krater in vier Größen, aus der Nähe immer feiner; am Landeplatz eben
 	float fl = smoothstep(flat_r, flat_r * 2.5, length(lxz - flat_at));
@@ -332,20 +333,20 @@ void fragment(){
 ## Staub, den das Triebwerk vom Boden bläst. Ohne Luft fliegt er schnell und flach davon.
 static func dust() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
-	p.amount = 240; p.lifetime = 1.3; p.emitting = false
+	p.amount = 600; p.lifetime = 1.0; p.emitting = false
 	p.local_coords = true   # der Boden fliegt mit dem Mond um die Erde: Staub muss mit
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
 	p.emission_ring_axis = Vector3.UP; p.emission_ring_radius = 3.5; p.emission_ring_inner_radius = 0.8; p.emission_ring_height = 0.2
-	p.direction = Vector3(1, 0.05, 0); p.spread = 180.0; p.flatness = 0.92
-	p.initial_velocity_min = 6.0; p.initial_velocity_max = 16.0
-	p.radial_accel_min = 25.0; p.radial_accel_max = 55.0
+	p.direction = Vector3(1, 0.03, 0); p.spread = 180.0; p.flatness = 0.97
+	p.initial_velocity_min = 10.0; p.initial_velocity_max = 24.0
+	p.radial_accel_min = 30.0; p.radial_accel_max = 70.0
 	p.gravity = Vector3(0, -1.6, 0)
-	p.scale_amount_min = 0.6; p.scale_amount_max = 1.8
-	var cv := Curve.new(); cv.add_point(Vector2(0, 0.4)); cv.add_point(Vector2(1, 1.6)); cv.max_value = 2.0
+	p.scale_amount_min = 0.12; p.scale_amount_max = 0.35   # feiner Staub, keine Wolken (im Vakuum bläht sich nichts auf)
+	var cv := Curve.new(); cv.add_point(Vector2(0, 0.6)); cv.add_point(Vector2(1, 1.6)); cv.max_value = 2.0
 	p.scale_amount_curve = cv
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.0)); ramp.set_color(1, Color(0.55, 0.53, 0.5, 0.0))
-	ramp.add_point(0.12, Color(0.66, 0.64, 0.6, 0.55)); ramp.add_point(0.6, Color(0.6, 0.58, 0.55, 0.25))
+	ramp.add_point(0.1, Color(0.7, 0.68, 0.64, 0.55)); ramp.add_point(0.6, Color(0.62, 0.6, 0.57, 0.25))
 	p.color_ramp = ramp
 	var qm := QuadMesh.new(); qm.size = Vector2.ONE
 	var m := StandardMaterial3D.new()
@@ -375,8 +376,8 @@ static func _soft() -> Texture2D:
 ## parent sollte mit dem Mond mitfliegen (der Landeplatz), sonst bleibt der Staub im All zurück.
 static func dust_burst(parent: Node, pos: Vector3, up: Vector3, k := 1.0) -> void:
 	var p := dust()
-	p.one_shot = true; p.explosiveness = 0.85; p.amount = int(160 * k); p.lifetime = 2.2
-	p.initial_velocity_min = 4.0 * k; p.initial_velocity_max = 14.0 * k
+	p.one_shot = true; p.explosiveness = 0.85; p.amount = int(500 * k); p.lifetime = 1.6
+	p.initial_velocity_min = 6.0 * k; p.initial_velocity_max = 20.0 * k
 	parent.add_child(p)
 	p.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up.normalized())), pos)
 	p.emitting = true
@@ -449,8 +450,8 @@ static func footprint() -> MeshInstance3D:
 				var e := u * u / 0.8 + v * v * 1.02   # ovale Sohle
 				var a := clampf((1.0 - e) * 6.0, 0.0, 1.0)
 				var rill := 0.5 + 0.5 * sin(v * 26.0)
-				var c := 0.12 + 0.14 * rill
-				img.set_pixel(x, y, Color(c, c * 0.98, c * 0.95, a * (0.85 + 0.15 * rill)))
+				var c := 0.03 + 0.07 * rill   # festgetretener Staub: dunkler, mit Rillen vom Stiefelprofil
+				img.set_pixel(x, y, Color(c, c * 0.98, c * 0.95, a * (0.92 + 0.08 * rill)))
 		img.generate_mipmaps()
 		var fm := StandardMaterial3D.new()
 		fm.albedo_texture = ImageTexture.create_from_image(img)
@@ -458,7 +459,7 @@ static func footprint() -> MeshInstance3D:
 		fm.roughness = 1.0
 		fm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		_cache.foot_mat = fm
-	var pm := PlaneMesh.new(); pm.size = Vector2(0.22, 0.44)
+	var pm := PlaneMesh.new(); pm.size = Vector2(0.24, 0.5)
 	var mi := MeshInstance3D.new(); mi.mesh = pm; mi.material_override = _cache.foot_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
