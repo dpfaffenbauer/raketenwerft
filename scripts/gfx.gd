@@ -178,3 +178,25 @@ static func bell_profile(r_throat: float, r_exit: float, h: float) -> Array:
 		pts.append(Vector2(r, h * (1.0 - t)))
 	pts.reverse()
 	return pts
+
+## Solarzellen: dunkelblaue Zellen mit feinem Silbergitter (für die großen Flügel der ISS)
+static func solar_texture() -> Texture2D:
+	if _cache.has("solar"):
+		return _cache.solar
+	var s := 256
+	var img := Image.create(s, s, false, Image.FORMAT_RGB8)
+	var n := _noise(17, 0.05, 2)
+	for y in s:
+		for x in s:
+			var cx := x % 32
+			var cy := y % 16
+			var c := Color(0.05, 0.07, 0.17) * (0.9 + n.get_noise_2d(x / 32, y / 16) * 0.25)
+			if cx < 1 or cy < 1:
+				c = Color(0.55, 0.56, 0.6)
+			elif cx == 16:
+				c = Color(0.25, 0.27, 0.34)
+			img.set_pixel(x, y, c)
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_cache.solar = t
+	return t
