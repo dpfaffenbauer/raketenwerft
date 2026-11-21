@@ -9,6 +9,7 @@ const L := preload("res://scripts/lines.gd")
 const T := preload("res://scripts/lang.gd")
 const Bau := preload("res://scripts/issbau.gd")
 const Station := preload("res://scripts/station.gd")
+const Sx := preload("res://scripts/spacex.gd")
 
 var quality: Node
 var world: Node3D
@@ -24,6 +25,7 @@ var screen := ""
 var title_sel := 0
 var progress := {"done": {}, "design": {}, "bau": 0, "bau_next": 1}   # bau: so viele ISS-Teile schon gebaut, bau_next: der nächste
 var bau_part := 1    # „Wir bauen die ISS“: welcher Teil gerade dran ist
+var sx_part := 1     # „SpaceX-Modus“: 1 = Landezone, 2 = Drohnenschiff (Fortschritt in spacex.gd)
 var design := {}
 var hangar_mission := 0
 var hangar_sel := 1
@@ -169,6 +171,8 @@ func begin_mission(i: int) -> void:
 	title_sel = i
 	if is_bau(i):
 		bau_part = int(progress.bau_next)
+	if Missions.LIST[i].id == "spacex":
+		sx_part = Sx.next_part()
 	if Missions.LIST[i].build:
 		open_hangar(i)
 	else:
@@ -185,6 +189,8 @@ func start_flight(i: int, d: Dictionary) -> void:
 	ui.m_title.text = "%s %s" % [Missions.LIST[i].icon, T.t(Missions.LIST[i].title)]
 	if is_bau(i):
 		ui.m_title.text += " · " + T.t("Teil %d von 5") % bau_part
+	if Missions.LIST[i].id == "spacex":
+		ui.m_title.text += " · " + T.t("Teil %d von 2") % sx_part
 	M.setup()
 	ui.update_hud(flight)
 
@@ -198,6 +204,8 @@ func show_result(ok: bool, icon: String, title: String, facts_key: String, index
 	ui.show_only("result")
 	var facts: Array = Missions.FACTS.get(facts_key, []) if facts_key != "" else []
 	var next_label := "Nächster Teil ➜" if (is_bau(index) and bau_part < Bau.COUNT) else ""
+	if ok and Missions.LIST[index].id == "spacex" and sx_part < Sx.COUNT:
+		next_label = "Nächster Teil ➜"
 	ui.show_result(ok, icon, title, facts, index < Missions.LIST.size() - 1 or next_label != "", next_label)
 	ui.set_meta("ok", ok)
 	if ok:
@@ -229,6 +237,8 @@ func result_next() -> void:
 	var ok: bool = ui.get_meta("ok", false)
 	if ok and is_bau(last_mission) and bau_part < Bau.COUNT:
 		begin_mission(last_mission)   # nächster Teil der ISS
+	elif ok and Missions.LIST[last_mission].id == "spacex" and sx_part < Sx.COUNT:
+		begin_mission(last_mission)   # SpaceX-Modus: jetzt die Landung auf dem Schiff
 	elif ok and last_mission < Missions.LIST.size() - 1:
 		begin_mission(last_mission + 1)
 	elif ok:

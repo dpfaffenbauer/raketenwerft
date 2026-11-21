@@ -5,6 +5,7 @@ const P := preload("res://scripts/phys.gd")
 const Parts := preload("res://scripts/parts.gd")
 const T := preload("res://scripts/lang.gd")   # Übersetzung; die meisten Texte übersetzt erst ui.gd beim Anzeigen
 const Bau := preload("res://scripts/issbau.gd")
+const Sx := preload("res://scripts/spacex.gd")
 
 const LIST := [
 	{"id": "hop", "icon": "🚀", "title": "Erster Flug", "sub": "Bau eine Rakete und flieg ins Weltall – und mit dem Fallschirm zurück.", "need": "space", "build": true},
@@ -13,6 +14,7 @@ const LIST := [
 	{"id": "iss", "icon": "🛰️", "title": "Besuch bei der ISS", "sub": "Hol die Raumstation ein und dock an.", "need": "", "build": false},
 	{"id": "issbau", "icon": "🏗️", "title": "Wir bauen die ISS", "sub": "Bau die Raumstation Stück für Stück – wie LEGO im Weltall!", "need": "station", "build": true},
 	{"id": "issd", "icon": "🌊", "title": "Die ISS kommt heim", "sub": "Bremse die alte ISS genau zum Punkt Nemo.", "need": "", "build": false},
+	{"id": "spacex", "icon": "🎯", "title": "SpaceX-Modus", "sub": "Lande die erste Stufe wieder – wie bei SpaceX!", "need": "", "build": false},
 	{"id": "moon", "icon": "🌙", "title": "Um den Mond herum", "sub": "Die große Reise: zum Mond und wieder zurück!", "need": "moon", "build": true},
 	{"id": "free", "icon": "✨", "title": "Freies Fliegen", "sub": "Bau, was du willst, und flieg, wohin du willst.", "need": "", "build": true},
 ]
@@ -30,6 +32,9 @@ const FACTS := {
 	"issbau3": ["Swesda kam im Juli 2000. Darin wohnen die Astronauten: Betten, Küche, Klo.", "Viele Länder bauen zusammen: USA, Russland, Europa, Japan und Kanada. Der Roboterarm kommt aus Kanada."],
 	"issbau4": ["Die großen Solarflügel kamen im Dezember 2000.", "Sie machen aus Sonnenlicht Strom – für Licht, Computer und frische Luft.", "Die ISS ist so groß wie ein Fußballfeld und fliegt in 90 Minuten einmal um die Erde."],
 	"issbau5": ["Die erste Mannschaft kam im November 2000 mit einer Sojus-Kapsel.", "Seit November 2000 wohnen immer Menschen auf der ISS.", "Für die ganze ISS brauchte man über 40 Flüge und ungefähr 13 Jahre."],
+	"spacex": ["Früher fiel jede Raketenstufe ins Meer. SpaceX lässt die erste Stufe wieder landen – dann kann man sie nochmal benutzen, wie ein Flugzeug.", "Die erste Landung gab es im Dezember 2015, die erste Landung auf einem Schiff im April 2016.", "Fürs Landen braucht die Stufe Reserve-Treibstoff. Darum gehen die Triebwerke früher aus: MECO.", "Gitterflossen lenken die Stufe durch die Luft, die Bremszündung schützt sie vor der Hitze.", "Manche Stufen sind schon über 20-mal geflogen."],
+	"spacex1": ["Die erste Landung einer Falcon-9-Stufe war im Dezember 2015 – an der Landezone in Cape Canaveral.", "Mit der Rückflug-Zündung kehrt die Stufe um und fliegt zurück zum Startplatz. Dafür braucht sie viel Reserve-Treibstoff.", "Gitterflossen lenken die Stufe durch die Luft, die Bremszündung schützt sie vor der Hitze."],
+	"spacex2": ["Auf dem Meer muss die Stufe nicht umkehren – das Schiff wartet dort, wo sie herunterkommt. Das spart Treibstoff.", "Die erste Landung auf einem Schiff gab es im April 2016. Das Schiff heißt „Of Course I Still Love You“.", "Manche Stufen sind schon über 20-mal geflogen. Das spart ganz viel Geld."],
 	"free": ["Du kannst alles ausprobieren: Orbit, ISS, Mond!", "Knopf Computer: Der Bordcomputer fliegt dich in den Orbit.", "Tipp auf die Karte für die große Ansicht."],
 }
 const NEMO_PHI := 300.0 * PI / 180.0
@@ -49,6 +54,7 @@ var S := {}        # Zustand der Mission
 var map_moon := false
 var land_bad := false
 var bau = null     # „Wir bauen die ISS“: Ablauf des gerade geflogenen Teils (issbau.gd)
+var sx = null      # „SpaceX-Modus“: Landung der ersten Stufe (spacex.gd)
 
 func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	f = flight; main = main_node; index = i; id = LIST[i].id; design = d
@@ -56,6 +62,9 @@ func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	land_bad = id == "issd"
 	if id == "issbau":
 		bau = Bau.new(self, main.bau_part)
+	Sx.reset_world(main.world, flight)   # SpaceX-Modus: Startplatz an der Küste und Rauch wieder zurückstellen
+	if id == "spacex":
+		sx = Sx.new(self, main.sx_part)
 
 func say(line: String) -> void:
 	f.say(line)
@@ -67,16 +76,20 @@ func finish(ok: bool, icon: String, title: String, facts_key: String, delay := 3
 	if ok:
 		if bau:
 			main.bau_done(bau.part)   # Fortschritt pro Teil
+		elif sx:
+			sx.done()
 		else:
 			main.mark_done(id)
 	main.get_tree().create_timer(delay).timeout.connect(func(): main.show_result(ok, icon, title, facts_key, index))
 
 func has_auto() -> bool:
-	return id in ["orbit", "moon", "free", "issbau"]
+	return id in ["orbit", "moon", "free", "issbau", "spacex"]
 
 func auto_throttle(v) -> float:
 	if bau:
 		return bau.auto_throttle(v)
+	if sx:
+		return sx.auto_throttle(v)
 	if id == "moon" and asc == "orbit":
 		if phase == "tli":
 			return 1.0
@@ -92,6 +105,8 @@ func auto_warp() -> bool:
 		return true
 	if bau:
 		return bau.auto_warp()
+	if sx:
+		return sx.auto_warp()
 	if id == "moon" and asc == "orbit":
 		if phase in ["wait", "coast"]:
 			return true
@@ -254,6 +269,8 @@ func setup() -> void:
 			main.get_tree().create_timer(0.3).timeout.connect(func(): say("free"))
 		"issbau":
 			bau.setup()
+		"spacex":
+			sx.setup()
 
 # =====================================================================
 #  Pro Bild
@@ -268,6 +285,7 @@ func update(dt: float) -> void:
 		"moon": _moon(dt)
 		"free": _free(dt)
 		"issbau": bau.update(dt)
+		"spacex": sx.update(dt)
 
 func _hop(_dt: float) -> void:
 	if pad_update():
@@ -707,6 +725,8 @@ func on(e: String, d) -> void:
 				f.shake = 1.0
 		"issbau":
 			bau.on(e, d)
+		"spacex":
+			sx.on(e, d)
 		"moon":
 			if e == "orbit":
 				say("orbit"); phase = "go"
@@ -731,6 +751,8 @@ func on(e: String, d) -> void:
 func warp_cap() -> float:
 	if bau:
 		return bau.warp_cap()
+	if sx:
+		return sx.warp_cap()
 	match id:
 		"orbit":
 			return ascent_warp_cap()
@@ -772,6 +794,8 @@ func pred_opts() -> Dictionary:
 func hud_extra() -> String:
 	if bau:
 		return bau.hud_extra()
+	if sx:
+		return sx.hud_extra()
 	if id == "iss" and f.dock.is_empty() and f.vessel != null:
 		return T.t("Abstand ISS  %d km") % int(iss_dist() / 1000.0 * P.ALT_K)
 	return ""
@@ -784,6 +808,8 @@ func x_color() -> Color:
 ## Zusätzliche Markierungen auf der Karte
 func map_draw(c: Control, X: Callable, s: float) -> void:
 	var font := c.get_theme_default_font()
+	if sx:
+		sx.map_draw(c, X, s)
 	if id == "issd":
 		var o: Vector2 = X.call(0.0, 0.0)
 		c.draw_arc(o, P.R * s + 5.0, -(NEMO_PHI + NEMO_W), -(NEMO_PHI - NEMO_W), 24, Color(1, 0.82, 0.25), 9.0)
@@ -801,3 +827,16 @@ func _marker(c: Control, o: Vector2, rr: float, a: float, text: String, font: Fo
 	var side := Vector2(-d.y, d.x)
 	c.draw_colored_polygon(PackedVector2Array([p - d * 6.0 + side * 12.0, p - d * 6.0 - side * 12.0, p - d * 22.0]), Color(0.24, 0.86, 0.52))
 	c.draw_string(font, p + d * 22.0 - Vector2(70, -6), T.t(text), HORIZONTAL_ALIGNMENT_CENTER, 140, 18, Color(0.24, 0.86, 0.52))
+
+## Darf jetzt eine Stufe abgeworfen werden? (SpaceX-Modus: die Mission trennt selbst)
+func can_stage() -> bool:
+	return sx == null or sx.can_stage()
+
+## Eigener Text fürs Stufen-Feld im Cockpit ("" = wie immer)
+func hud_stages() -> String:
+	return sx.hud_stages() if sx else ""
+
+## Eigene Zeichnung im Cockpit (über allem, was ui.gd zeichnet)
+func hud_draw(c: Control, font: Font) -> void:
+	if sx:
+		sx.hud_draw(c, font)

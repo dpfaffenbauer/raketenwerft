@@ -6,6 +6,7 @@ const Parts := preload("res://scripts/parts.gd")
 const Missions := preload("res://scripts/missions.gd")
 const L := preload("res://scripts/lines.gd")
 const T := preload("res://scripts/lang.gd")
+const Sx := preload("res://scripts/spacex.gd")
 
 const INK := Color(0.11, 0.16, 0.27)
 const CARD := Color(1.0, 0.97, 0.93)
@@ -189,6 +190,8 @@ func build_cards(done: Dictionary, sel: int) -> void:
 		var part := ""
 		if m.id == "issbau":   # ISS bauen: welcher Teil als Nächstes dran ist
 			part = "   " + T.t("Teil %d von 5") % int(main.progress.get("bau_next", 1))
+		elif m.id == "spacex":
+			part = "   " + T.t("Teil %d von 2") % Sx.next_part()
 		b.text = "%s   %d%s%s\n%s\n%s" % [m.icon, i + 1, "  ⭐" if done.get(m.id, false) else "", part, T.t(m.title), T.t(m.sub)]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -372,6 +375,10 @@ func _build_hud() -> void:
 	navball.draw.connect(_draw_navball); hud_box.add_child(navball)
 	map = Control.new(); map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map.draw.connect(_draw_map); hud_box.add_child(map)
+	# eigene Anzeigen der Mission (z. B. Tank mit Reserve-Strich im SpaceX-Modus)
+	var overlay := Control.new(); _full(overlay); overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.draw.connect(_draw_overlay.bind(overlay))
+	hud_box.add_child(overlay); hud_box.set_meta("overlay", overlay)
 	var pause_btn := _button("⏸", func(): main.toggle_pause(true), false, 22); pause_btn.position = Vector2(0, 0)
 	pause_btn.anchor_left = 1; pause_btn.anchor_right = 1; pause_btn.offset_left = -330; pause_btn.offset_right = -282; pause_btn.offset_top = 14
 	hud_box.add_child(pause_btn)
@@ -404,6 +411,7 @@ func _process(dt: float) -> void:
 			big_lbl.modulate.a = 0.0
 	if hud_box.visible:
 		navball.queue_redraw(); map.queue_redraw(); touch.queue_redraw()
+		(hud_box.get_meta("overlay") as Control).queue_redraw()
 
 func update_hud(f) -> void:
 	navball.visible = f.vessel != null   # ISS bauen: nach dem Andocken gibt es keine Rakete mehr
@@ -459,6 +467,9 @@ func update_hud(f) -> void:
 			st += T.t("🧑‍🚀 Kapsel") + (" + 🪂" if v.chute else "")
 	elif f.iss != null and f.iss.get("tug") != null:
 		st = "⛽ %s\n" % _fuel_bar(f.iss.tug.fuel) + T.t("🛰 Bremsschiff")
+	var own: String = f.M.hud_stages() if f.M else ""
+	if own != "":
+		st = own
 	stages_lbl.text = st
 	(hud_box.get_meta("stages_panel") as Control).visible = st != ""
 	warp_lbl.text = T.t("⏩ Zeitraffer ×%d") % int(round(f.warp)) if f.warp > 1.05 else ""
@@ -543,6 +554,10 @@ func _draw_dock_aid(c: Control, cen: Vector2, rr: float, d: Dictionary) -> void:
 	var ok := absf(rel.x) < 0.8 and absf(rel.y) < 0.8
 	c.draw_circle(p, 9, GO if ok else Color(1, 0.48, 0.35))
 	c.draw_string(font, cen + Vector2(-50, rr - 8), "%d m" % int(maxf(0.0, rel.z)), HORIZONTAL_ALIGNMENT_CENTER, 100, 20)
+
+func _draw_overlay(c: Control) -> void:
+	if main.flight.M:
+		main.flight.M.hud_draw(c, font)
 
 # ---------- Karte ----------
 func _draw_map() -> void:

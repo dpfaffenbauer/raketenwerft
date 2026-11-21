@@ -583,6 +583,8 @@ func do_stage() -> void:
 	var v := vessel
 	if v == null or v.capsule_only() or v.landed or not dock.is_empty():
 		return
+	if M and not M.can_stage():   # z. B. SpaceX-Modus: dort trennt die Mission selbst
+		return
 	var last := v.s == v.st.size() - 1
 	if v.boost:
 		v.boost = false
