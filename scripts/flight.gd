@@ -125,8 +125,9 @@ func _ready() -> void:
 	trench_cloud.process_material = tpm
 	add_child(trench_cloud)
 	Q.listen(_on_quality)
-	sparks = _make_particles(500, 1.0, Color(2.0, 0.7, 0.35, 0.9), 1.2, 0.6, true)
+	sparks = _make_particles(300, 0.45, Color(2.0, 0.7, 0.35, 0.9), 0.9, 0.5, true)
 	sparks.damping_min = 2.0; sparks.damping_max = 4.0
+	sparks.local_coords = true   # Funken bleiben als Schweif hinter der Kapsel (sonst bleiben sie bei hoher Geschwindigkeit als Wolke zurück)
 	smoke_tpl = _make_particles(8, 1.0, Color.WHITE, 1.0, 1.0)
 	nozzle_light = OmniLight3D.new(); nozzle_light.light_color = Color(1.0, 0.62, 0.3); nozzle_light.omni_range = 90.0
 	nozzle_light.omni_attenuation = 1.4; nozzle_light.light_energy = 0.0; nozzle_light.shadow_enabled = false
@@ -158,7 +159,7 @@ func _on_quality(_l: int) -> void:
 		if p:
 			p.amount_ratio = k
 	if sparks:
-		sparks.amount = int(500 * k) if not sparks.emitting else sparks.amount
+		sparks.amount = maxi(60, int(300 * k)) if not sparks.emitting else sparks.amount
 
 func _gpu_smoke(amount: int, life: float, size0: float, size1: float, col: Color) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
@@ -982,13 +983,14 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 	# Dampfkegel um Max Q
 	var vap := 0.0
 	if not v.landed and dock.is_empty() and warp <= 4.0:
-		vap = smoothstep(200.0, 300.0, sp) * (1.0 - smoothstep(330.0, 430.0, sp)) * clampf(P.rho(alt) * 6.0, 0.0, 1.0)
+		# Dampfkragen nur beim Aufstieg (Schallmauer), nicht beim Fallen der Kapsel
+		vap = smoothstep(200.0, 300.0, sp) * (1.0 - smoothstep(330.0, 430.0, sp)) * clampf(P.rho(alt) * 6.0, 0.0, 1.0) * (1.0 if v.vx * v.x + v.vy * v.y > 0.0 else 0.0)
 	vapor.visible = vap > 0.02
 	if vapor.visible:
 		var vd := Vector2(v.vx, v.vy).normalized()
 		var ang := atan2(vd.y, vd.x)
 		vapor.global_transform = Transform3D(basis_heading(ang) * Basis.from_scale(Vector3.ONE * randf_range(0.95, 1.05)), Vector3(v.x, v.y, 0) + Vector3(vd.x, vd.y, 0) * (v.h * 0.15))
-		(vapor.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, vap * 0.45)
+		(vapor.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, vap * 0.28)
 	# Geschwindigkeitsstreifen in der Luft
 	streaks.emitting = not v.landed and dock.is_empty() and sp > 250.0 and P.rho(alt) > 0.02 and warp <= 4.0
 	if streaks.emitting:
@@ -1008,7 +1010,7 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 		var sc := Vector3(Parts.RC * (1.5 + v.heat), 6.0 + v.heat * 22.0, Parts.RC * (1.5 + v.heat))
 		var fwd := Vector3(-sin(rel), cos(rel), 0)
 		v.plasma.transform = Transform3D(Basis(Vector3(0, 0, 1), rel) * Basis.from_scale(sc), front - fwd * (sc.y * 0.5 - 2.0))
-		v.plasma.material_override.set_shader_parameter("power", v.heat)
+		v.plasma.material_override.set_shader_parameter("power", sqrt(v.heat) * 1.3)
 	if sparks.emitting:
 		var va := atan2(v.vy, v.vx)
 		sparks.global_transform = Transform3D(basis_heading(va + PI), Vector3(v.x, v.y, 0))

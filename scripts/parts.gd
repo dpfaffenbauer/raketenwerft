@@ -313,7 +313,7 @@ static func build_capsule() -> Node3D:
 ## Blender-Materialien (früher Spielzeug-Glanz) durch realistische ersetzen
 static func _realistic(n: Node) -> void:
 	tint(n, "White", m("white"))
-	tint(n, "Accent", m("dark"))
+	tint(n, "Accent", m("metal"))
 	tint(n, "Shield", m("shield"))
 	tint(n, "Glass", m("glass"))
 	tint(n, "Metal", m("metal"))

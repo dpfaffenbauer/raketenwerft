@@ -285,8 +285,8 @@ void fragment(){
 	if (calt > 9500.0) od = (1.0 / max(cosv, 0.025)) * 0.55;
 	od = min(od, 40.0);
 	vec3 ext = exp(-(BETA_R + BETA_M) * od * 0.55);
-	vec3 scat = (1.0 - exp(-(BETA_R * 1.1 + BETA_M) * od * 0.55)) * (sun_tint(max(ndlp, 0.0)) * 1.25 + vec3(0.02, 0.03, 0.05)) * smoothstep(-0.18, 0.1, ndlp);
-	lit = lit * ext + scat * mix(vec3(0.55, 0.75, 1.15), vec3(1.0), 0.15);
+	vec3 scat = (1.0 - exp(-(BETA_R * 1.1 + BETA_M) * od * 0.55)) * (sqrt(sun_tint(max(ndlp, 0.0))) * 1.1 + vec3(0.02, 0.03, 0.05)) * smoothstep(-0.18, 0.1, ndlp);
+	lit = lit * ext + scat;
 	ALBEDO = lit;
 }
 """ % P.R
@@ -362,7 +362,8 @@ void fragment(){
 		float ds = d * seg / 1600.0;
 		od += ds * 0.5;
 		float mu = dot(pos / r, sun_dir);
-		vec3 att = exp(-(BETA_R + BETA_M) * od * 0.6) * sun_tint(max(mu, 0.0)) * smoothstep(-0.16, 0.06, mu);
+		// Wurzel: tief stehende Sonne färbt den Himmel nur am Horizont orange, oben bleibt er blau (sonst olivgrün)
+		vec3 att = exp(-(BETA_R + BETA_M) * od * 0.6) * sqrt(sun_tint(max(mu, 0.0))) * smoothstep(-0.16, 0.06, mu);
 		sum += att * ds;
 		sumM += ds * att.g;
 		od += ds * 0.5;
