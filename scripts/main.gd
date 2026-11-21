@@ -410,6 +410,9 @@ func touch_tap(n: String) -> void:
 func cam_drag(rel: Vector2) -> void:
 	if screen != "flight":
 		return
+	if not flight.drag_active():
+		flight.cam_from_view()   # Wischen übernimmt die Kamera genau dort, wo sie gerade ist (auch beim Mond)
+	flight.drag_t = Time.get_ticks_msec() / 1000.0
 	flight.cam_yaw -= rel.x * 0.006
 	flight.cam_pitch = clampf(flight.cam_pitch + rel.y * 0.005, -1.3, 1.45)
 	flight.dragging = true

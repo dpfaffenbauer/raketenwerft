@@ -58,6 +58,9 @@ var cd := 40.0
 var cam_target = null     # anderer Körper als die Rakete
 var backdrop := Vector2.INF  # Punkt, der hinter der Rakete im Bild sein soll
 var dragging := false
+var drag_t := -100.0         # wann zuletzt mit dem Finger gewischt wurde: dann gehört die Kamera kurz dem Kind
+var bd_k := 1.0              # wie stark die Kamera gerade dem Hintergrund-Punkt folgt (0 beim Wischen)
+const DRAG_HOLD := 5.0       # so lange (s) nach dem letzten Wischen bleibt die Kamera, wo das Kind sie hingedreht hat
 const CAM_MODES := [
 	{"name": "Seite", "yaw": 0.0, "pitch": 0.1, "k": 1.0},
 	{"name": "Schräg", "yaw": 0.75, "pitch": 0.3, "k": 1.3},
@@ -203,7 +206,7 @@ func clear() -> void:
 	said_once = {}; sci = {"q_max": 0.0}; max_alt = 0.0; day_was = -1; cam_target = null; countdown = -1.0; stage_timer = 0.0; drop_timer = 0.0
 	max_throttle = 1.0; show_guide = false; guide_hd = NAN; lock_engine = false; iss_heat = 0.0; landing = {}; crash = ""
 	smoke.emitting = false; launch_cloud.emitting = false; sparks.emitting = false
-	backdrop = Vector2.INF
+	backdrop = Vector2.INF; bd_k = 1.0; drag_t = -100.0
 	keys_hint = []; objective = ""; t = 0.0; P.moon_theta0 = 1.2; map_moon = false
 	main.audio.engine(0, 0); main.audio.wind(0, 0)
 
@@ -985,6 +988,7 @@ func update_camera(dt: float) -> void:
 	cd *= exp(log(cam_dist / cd) * k)
 	if not dock.is_empty():
 		_dock_camera(); return
+	var drag_on := drag_active()
 	var b = cam_body()
 	if b == null:
 		return
@@ -1001,9 +1005,13 @@ func update_camera(dt: float) -> void:
 	var off := (n * (-cos(cy) * cos(pitch)) + e * (sin(cy) * cos(pitch)) + u * sin(pitch)) * cd
 	var target := Vector3(tx, ty, 0)
 	var pos := target + off
-	if backdrop != Vector2.INF:
+	# Hintergrund-Punkt (z. B. der Mond hinter der Rakete). Wischt das Kind, gehört die Kamera ihm, danach gleitet sie zurück.
+	bd_k = move_toward(bd_k, 0.0 if (drag_on or backdrop == Vector2.INF) else 1.0, dt * (5.0 if drag_on else 0.6))
+	if backdrop != Vector2.INF and bd_k > 0.0:
 		var bdir := (Vector2(tx, ty) - backdrop).normalized()
-		pos = target + Vector3(bdir.x, bdir.y, 0.35) * cd
+		var bpos := target + Vector3(bdir.x, bdir.y, 0.35) * cd
+		var k2 := smoothstep(0.0, 1.0, bd_k)
+		pos = target + (off.lerp(bpos - target, k2)).normalized() * off.length()
 	var pr := pos.length()
 	if pr < P.R + 3.0:
 		pos = pos * ((P.R + 3.0) / pr)
@@ -1012,6 +1020,29 @@ func update_camera(dt: float) -> void:
 		pos += Vector3(randf_range(-0.5, 0.5), randf_range(-0.5, 0.5), randf_range(-0.5, 0.5)) * s
 	cam.look_at_from_position(pos, target, u)
 	cam.near = clampf(cd * 0.01, 0.2, 50.0)
+
+## Wischt das Kind gerade (oder vor kurzem) mit dem Finger die Kamera herum?
+func drag_active() -> bool:
+	return Time.get_ticks_msec() / 1000.0 - drag_t < DRAG_HOLD
+
+## Kamera-Winkel aus dem aktuellen Bild übernehmen, damit Wischen genau dort weitermacht (ohne Sprung)
+func cam_from_view() -> void:
+	var b = cam_body()
+	if b == null or cam == null:
+		return
+	var u := Vector3(b.x, b.y, 0).normalized()
+	var e := Vector3(-u.y, u.x, 0)
+	var n := Vector3(0, 0, 1)
+	var d: Vector3 = cam.global_position - Vector3(b.x, b.y, 0)
+	var dist := d.length()
+	if dist < 0.01:
+		return
+	d /= dist
+	cam_pitch = asin(clampf(d.dot(u), -1.0, 1.0))
+	cam_yaw = atan2(d.dot(e), -d.dot(n))
+	cy = cam_yaw; cpi = cam_pitch
+	cam_dist = clampf(dist, 8.0, 3.0e5); cd = cam_dist
+	bd_k = 0.0
 
 ## Andock-Anschluss: Lage und Richtung (Z zeigt vom Anschluss weg). Die ganze ISS hat nur vorne einen,
 ## die wachsende Station auch hinten und oben (Meta "port_basis").
