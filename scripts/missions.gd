@@ -6,6 +6,7 @@ const Parts := preload("res://scripts/parts.gd")
 const T := preload("res://scripts/lang.gd")   # Übersetzung; die meisten Texte übersetzt erst ui.gd beim Anzeigen
 const Bau := preload("res://scripts/issbau.gd")
 const ML := preload("res://scripts/mondlandung.gd")
+const Blick := preload("res://scripts/mondblick.gd")
 
 const LIST := [
 	{"id": "hop", "icon": "🚀", "title": "Erster Flug", "sub": "Bau eine Rakete und flieg ins Weltall – und mit dem Fallschirm zurück.", "need": "space", "build": true},
@@ -39,6 +40,9 @@ const NEMO_PHI := 300.0 * PI / 180.0
 const NEMO_W := 13.0 * PI / 180.0
 const NEMO_BURN := 186.0 * PI / 180.0
 const MOON_LEAD := 108.0 * PI / 180.0
+const FAR_MAX := 42000.0
+const NEAR_DM := 62000.0
+const TLI_EARLY := 0.16   # so weit (rad) vor dem grünen Pfeil beginnt der Start zum Mond   # ab diesem Abstand zur Mondmitte sind wir „beim Mond“ (Vorbeiflug)   # Vorbeiflug hinter dem Mond: so weit (über dem Boden) darf die Bahn am Mond vorbeigehen
 
 var f              # Flight
 var main
@@ -53,6 +57,7 @@ var map_moon := false
 var land_bad := false
 var bau = null     # „Wir bauen die ISS“: Ablauf des gerade geflogenen Teils (issbau.gd)
 var ml = null      # „Mondlandung“: Ablauf des gerade geflogenen Teils (mondlandung.gd)
+var blick = null   # Vorbeiflug am Mond: Krater, Funkstille, Erdaufgang, Fotos (mondblick.gd)
 
 func _init(flight, main_node, i: int, d: Dictionary) -> void:
 	f = flight; main = main_node; index = i; id = LIST[i].id; design = d
@@ -62,6 +67,8 @@ func _init(flight, main_node, i: int, d: Dictionary) -> void:
 		bau = Bau.new(self, main.bau_part)
 	if id == "landung":
 		ml = ML.new(self, main.ml_part)
+	if id == "moon":
+		blick = Blick.new(self)
 
 func say(line: String) -> void:
 	f.say(line)
@@ -223,9 +230,9 @@ func std_on(e: String, d) -> void:
 			if id != "free":
 				finish(false, "💥", "Bumm! Nochmal probieren", "", 3.0)
 		"sunrise":
-			if asc == "orbit": f.say_once("sunrise")
+			if asc == "orbit" and not radio_silence(): f.say_once("sunrise")
 		"night":
-			if asc == "orbit": f.say_once("night")
+			if asc == "orbit" and not radio_silence(): f.say_once("night")
 
 # =====================================================================
 #  Einrichten
@@ -549,6 +556,20 @@ func _judge() -> void:
 func moon_window() -> float:
 	return P.moon_angle(f.t) - MOON_LEAD
 
+## Führt ein bisschen mehr Schwung (bis 40 m/s) hinter den Mond herum und wieder heim? (Vorausschau, Schub auf einmal gerechnet)
+func _far_possible(v) -> bool:
+	var sp: float = sqrt(v.vx * v.vx + v.vy * v.vy)
+	var opts := {"long": true, "stop_atm": true, "max_t": 14000.0}
+	for i in range(1, 41):
+		var dvi := float(i)
+		var p: Dictionary = P.predict(v.x, v.y, v.vx + v.vx / sp * dvi, v.vy + v.vy / sp * dvi, f.t, v.cd_a(), v.mass(), opts)
+		var m_alt: float = p.moon_min - P.RMOON
+		if p.get("back", false) and p.get("moon_far", false) and not p.has("moon_hit") and m_alt > 5000.0 and m_alt < FAR_MAX:
+			print("TLI hinter den Mond: +", dvi, " m/s")
+			return true
+	print("TLI vor dem Mond vorbei")
+	return false
+
 ## Bordcomputer: Kurskorrektur wie bei Apollo. Rechnet erst mit der Vorausschau durch,
 ## welcher kleine Schub (vorwärts oder rückwärts) die Bahn um den Mond zurück zur Erde bringt,
 ## und gibt dann ganz sanft in diese Richtung Gas, bis die Vorausschau passt (ok).
@@ -580,17 +601,34 @@ func _mcc_plan(v) -> float:
 	var uy: float = v.vy / sp
 	var best := NAN
 	var best_score := INF
+	var near := NAN            # Notlösung: Bahn vor dem Mond vorbei (ohne Rückseite und Erdaufgang)
+	var near_score := INF
 	var opts := {"long": true, "stop_atm": true, "max_t": 14000.0}
+	var after := phase == "fix"   # schon am Mond vorbei: jetzt zählt nur noch, dass die Bahn heim zur Erde führt
 	for i in range(-120, 121):
 		var dvi := i * 0.25
 		var p: Dictionary = P.predict(v.x, v.y, v.vx + ux * dvi, v.vy + uy * dvi, f.t, v.cd_a(), v.mass(), opts)
-		if p.get("back", false) and not p.has("moon_hit"):
-			var m_alt: float = p.moon_min - P.RMOON
-			if m_alt > 5000.0 and m_alt < 28000.0:
-				var score := absf(dvi) + absf(m_alt - 14000.0) * 0.0004
-				if score < best_score:
-					best_score = score; best = dvi
-	print("MCC plan dv=", best)
+		if after:
+			if (p.get("back", false) or p.has("impact")) and not p.has("moon_hit") and absf(dvi) < best_score:
+				best_score = absf(dvi); best = dvi
+			continue
+		var m_alt: float = p.moon_min - P.RMOON
+		var score := absf(dvi) + absf(m_alt - 14000.0) * 0.0004
+		if id == "landung":   # Mondlandung: am Mond wird gebremst, die Rückkehr-Bahn ist egal
+			if not p.has("moon_hit") and m_alt > 8000.0 and m_alt < 24000.0 and score < best_score:
+				best_score = score; best = dvi
+			continue
+		if p.has("moon_hit") or not p.get("back", false) or m_alt < 5000.0 or m_alt > FAR_MAX:
+			continue
+		if id == "moon" and p.get("moon_far", false):
+			# Vorbeiflug: am liebsten hinter dem Mond herum, dann gibt es Rückseite und Erdaufgang zu sehen
+			if score < best_score:
+				best_score = score; best = dvi
+		elif m_alt < 28000.0 and score < near_score:
+			near_score = score; near = dvi
+	if is_nan(best) and not is_nan(near):
+		best = near; S.near_ok = id == "moon"
+	print("MCC plan dv=", best, " far=", not S.get("near_ok", false))
 	return best
 
 func _moon(dt: float) -> void:
@@ -610,16 +648,36 @@ func _moon(dt: float) -> void:
 		"wait":
 			var d: float = P.ang_diff(phi, moon_window())
 			f.objective = "Warten, bis du beim grünen Pfeil bist"; f.keys_hint = [["⏩ halten", not f.inp.warp], ["Karte", false]]
-			if d > -0.07 and d < 0.12:
+			# etwas früher los als die reine Rückkehr-Bahn braucht: dann reicht der Schwung oft auch hinter den Mond herum
+			if d > -TLI_EARLY and d < 0.12:
 				phase = "tli"; say("moon3"); f.sas = "pro"; main.audio.sfx("ding")
 		"tli":
 			f.objective = "Gas geben – der Bordcomputer sagt, wann es reicht"; f.keys_hint = [["Motor 🔥", v.throttle == 0.0]]
 			var m_alt: float = p.get("moon_min", INF) - P.RMOON
 			# Bordcomputer: kurz vor dem Ziel Gas wegnehmen, damit er das schmale Rückkehr-Fenster trifft
-			if f.auto:
-				f.max_throttle = 0.15 if (m_alt < 80000.0 or p.has("moon_hit")) else 1.0
-			if p.has("moon_min") and not p.has("moon_hit") and v.throttle > 0.0 and ((m_alt < 26000.0 and m_alt > 7000.0 and p.get("back", false)) or (m_alt < 12000.0 and m_alt > 7000.0)):
-				phase = "coast"; f.cut = true; say("moon4"); main.audio.sfx("win"); S.coast_at = f.t; f.max_throttle = 1.0
+			# Am liebsten hinter dem Mond herum (Rückseite, Erdaufgang). Erreicht die Bahn das Fenster vor dem Mond,
+			# rechnet der Bordcomputer kurz, ob ein kleines bisschen mehr Schwung hinter den Mond und wieder heim führt.
+			# Dann gibt er ganz sanft weiter Gas (hinter dem Mond ändert schon ein kleiner Schubs viel), sonst Motor aus.
+			var far_side: bool = p.get("moon_far", false)
+			var back: bool = p.get("back", false)
+			var hit: bool = p.has("moon_hit")
+			var window: bool = p.has("moon_min") and not hit and ((m_alt < 26000.0 and m_alt > 7000.0 and back) or (m_alt < 12000.0 and m_alt > 7000.0))
+			if S.get("tli_far", false):
+				f.max_throttle = 0.03 if (hit or far_side) else 0.15
+				if v.throttle > 0.0 and far_side and back and not hit and m_alt > 5000.0 and m_alt < FAR_MAX:
+					phase = "coast"; f.cut = true; say("moon4"); main.audio.sfx("win"); S.coast_at = f.t; f.max_throttle = 1.0
+				elif far_side and not hit and m_alt > FAR_MAX + 15000.0:   # doch daneben: Motor aus, unterwegs wird nachgesteuert
+					phase = "coast"; f.cut = true; S.coast_at = f.t; f.max_throttle = 1.0
+			else:
+				f.max_throttle = 0.15 if (m_alt < 80000.0 or hit) else 1.0   # kurz vor dem Ziel nimmt der Bordcomputer Gas weg
+				if window and v.throttle > 0.0:
+					if not far_side and not S.has("tli_checked"):
+						S.tli_checked = true
+						S.tli_far = _far_possible(v)
+					if not S.get("tli_far", false):
+						phase = "coast"; f.cut = true; say("moon4"); main.audio.sfx("win"); S.coast_at = f.t; f.max_throttle = 1.0
+			if p.get("away", false) and v.throttle > 0.0:   # zu viel Schwung: Motor aus, unterwegs wird nachgesteuert
+				phase = "coast"; f.cut = true; S.coast_at = f.t; f.max_throttle = 1.0
 			if P.ang_diff(phi, moon_window()) > 0.5 and v.throttle == 0.0 and not p.get("left_earth", false):
 				phase = "wait"
 			if v.capsule_only() or v.all_empty():
@@ -629,14 +687,18 @@ func _moon(dt: float) -> void:
 			f.keys_hint = [["⏩ halten", not f.inp.warp]]
 			if f.t - S.get("coast_at", 0.0) > 8.0 and not S.has("c5"):
 				S.c5 = true; say("moon5")
-			if dm < 45000.0 and not S.has("near"):
+			if dm < NEAR_DM and not S.has("near"):
 				S.near = true; say("moon6"); f.cam_base = 14.0; f.set_cam_mode(2)
-			if S.has("near") and dm < 70000.0:
+			if S.has("near"):
+				blick.update(dt, dm)   # Krater, Rückseite, Funkstille, Erdaufgang, Fotos
+				if blick.objective() != "":
+					f.objective = blick.objective()
+			if S.has("near") and dm < NEAR_DM + 25000.0:
 				S.dm_min = minf(S.get("dm_min", 1e12), dm)
 				f.backdrop = Vector2(P.RM * cos(ma), P.RM * sin(ma)) if dm <= S.dm_min + 50.0 else Vector2.ZERO
 			else:
 				f.backdrop = Vector2.INF
-			if S.has("near") and dm > 70000.0:
+			if S.has("near") and dm > NEAR_DM + 25000.0 and blick.done():
 				if p.get("back", false):
 					phase = "return"; say("moon7")
 				elif not p.is_empty():
@@ -645,7 +707,9 @@ func _moon(dt: float) -> void:
 			if f.auto and not S.has("near") and phase == "coast":
 				var far: bool = dm > 120000.0 and sqrt(v.x * v.x + v.y * v.y) - P.R > 60000.0
 				var ma2: float = p.get("moon_min", INF) - P.RMOON
-				var good: bool = p.get("back", false) and not p.has("moon_hit") and ma2 > 5000.0 and ma2 < 28000.0
+				var far_side: bool = p.get("moon_far", false)
+				var good: bool = p.get("back", false) and not p.has("moon_hit") and ma2 > 5000.0 \
+					and ((far_side and ma2 < FAR_MAX) or (ma2 < 28000.0 and S.get("near_ok", false)))
 				if far and not p.is_empty():
 					_auto_mcc(dt, good)
 				elif S.get("mcc_burn", false):
@@ -777,6 +841,8 @@ func warp_cap() -> float:
 				return 1.0 if absf(P.ang_diff(atan2(v.y, v.x), moon_window())) < 0.35 else 100.0
 			if phase in ["tli", "fix"]:
 				return 1.0
+			if phase == "coast" and S.has("near"):
+				return blick.warp_cap()   # beim Mond langsamer: es gibt viel zu sehen
 	return 1e9
 
 func pred_opts() -> Dictionary:
@@ -800,7 +866,7 @@ func hud_extra() -> String:
 	return ""
 
 # =====================================================================
-#  Haken für die Mondlandung (mondlandung.gd)
+#  Haken für die Mondlandung (mondlandung.gd) und den Mondblick (mondblick.gd)
 # =====================================================================
 ## Steht die Rakete auf dem Mond? Dann hält die Mission sie dort fest (true).
 func surface_step(v, h: float) -> bool:
@@ -814,12 +880,16 @@ func moon_touch(v, h: float) -> bool:
 func camera(dt: float, drag: bool) -> bool:
 	if ml:
 		return ml.camera(dt, drag)
+	if blick:
+		return blick.camera(dt, drag)
 	return false
 
 ## Foto (Tippen aufs Bild oder Taste P) – nur beim Mond
 func photo() -> void:
 	if ml:
 		ml.photo()
+	elif blick:
+		blick.photo()
 
 ## Anzeige oben rechts ersetzen ("" = wie immer)
 func hud_main() -> String:
@@ -828,6 +898,10 @@ func hud_main() -> String:
 ## Eigene Karte zeichnen (true = gezeichnet)
 func map_custom(c: Control, font: Font) -> bool:
 	return ml != null and ml.map_custom(c, font)
+
+## Hinter dem Mond hört Mira uns nicht
+func radio_silence() -> bool:
+	return blick != null and blick.state == "behind"
 
 func x_color() -> Color:
 	if id == "issd":
@@ -846,7 +920,7 @@ func map_draw(c: Control, X: Callable, s: float) -> void:
 			_marker(c, o, (P.R + 12500.0) * s + 26.0, NEMO_BURN, "hier bremsen", font)
 	if (id == "moon" or (ml and ml.part == 1)) and phase in ["wait", "tli"]:
 		var o: Vector2 = X.call(0.0, 0.0)
-		_marker(c, o, (P.R + P.ORBIT_ALT) * s + 22.0, moon_window(), "Start zum Mond", font)
+		_marker(c, o, (P.R + P.ORBIT_ALT) * s + 22.0, moon_window() - (TLI_EARLY * 0.5 if id == "moon" else 0.0), "Start zum Mond", font)
 
 func _marker(c: Control, o: Vector2, rr: float, a: float, text: String, font: Font) -> void:
 	var p := o + Vector2(cos(a), -sin(a)) * rr

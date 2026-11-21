@@ -3,6 +3,7 @@ extends Node
 ##   Godot --path . -- --autotest=orbit [--shots=/pfad] [--speed=4] [--lang=en] [--langswitch] [--showtouch]
 ## ISS bauen: --autotest=issbau fliegt alle fünf Teile nacheinander (--part=3: ab Teil 3; --only: nur dieser eine Teil)
 ## Mondlandung: --autotest=landung fliegt alle drei Teile nacheinander (--part=2: ab Teil 2; --only: nur dieser eine Teil)
+## Beim Vorbeiflug (moon) wird nah am Mond auch das Wischen der Kamera geprüft (DRAGTEST).
 ## Fliegt die Mission wie ein Kind mit Knöpfen, schreibt Zustand ins Log,
 ## macht Bildschirmfotos (nur mit Fenster) und beendet sich mit Code 0 (geschafft) oder 1.
 
@@ -26,6 +27,7 @@ var bau_from := 1            # --part=N: ISS bauen ab Teil N
 var bau_only := false        # --only: nur einen Teil fliegen
 var bau_results := []        # Ergebnis pro geflogenem Teil
 var started_part := 0.0
+var drag_test := {}          # Wischen beim Mond: Kamera muss sich drehen lassen
 var busy := false
 var hangar_t := 0.0
 
@@ -177,7 +179,7 @@ func _process(dt: float) -> void:
 	if log_t <= 0.0:
 		log_t = 2.0 / Engine.time_scale
 		print("STATE ", JSON.stringify(_state()))
-	if t - started_part > {"moon": 3000.0, "landung": 4500.0}.get(mission, 1500.0):
+	if t - started_part > {"moon": 4500.0, "landung": 4500.0}.get(mission, 1500.0):
 		print("TIMEOUT"); done = true; get_tree().quit(2); return
 	var M = f.M
 	var v = f.vessel
@@ -196,6 +198,12 @@ func _process(dt: float) -> void:
 			if v and v.chute: _shot("fallschirm")
 		"orbit", "moon", "free":
 			if M.phase == "pad" and not f.auto: _tap("auto")
+			if mission == "moon" and M.phase == "coast" and M.S.has("near"):
+				_drag_check(f, v)
+				if M.blick and M.blick.state == "behind": _shot("rueckseite")
+				if M.blick and M.blick.state == "rise" and M.blick.S.has("rise_real") and Time.get_ticks_msec() / 1000.0 - M.blick.S.rise_real > 6.0:
+					_shot("erdaufgang")
+					if not M.blick.photos: main.touch_tap("view")   # ein Foto machen wie ein Kind
 			if computer_only:
 				if st.get("alt", 0) > 800: _shot("aufstieg")
 				if M.asc == "orbit": _shot("orbit")
@@ -286,6 +294,23 @@ func _dock_pilot(d: Dictionary) -> void:
 	hold.left = rel.x > 0.3; hold.right = rel.x < -0.3
 	hold.down = rel.y > 0.3; hold.up = rel.y < -0.3
 	hold.fire = absf(rel.x) < 0.5 and absf(rel.y) < 0.5
+
+## Vorbeiflug: Nah am Mond mit dem Finger wischen – die Kamera muss sich drehen, obwohl sie sonst den Mond hinter die Rakete legt
+func _drag_check(f, v) -> void:
+	if drag_test.has("done") or v == null or f.backdrop == Vector2.INF:
+		return
+	var rel: Vector3 = f.cam.global_position - Vector3(v.x, v.y, 0)
+	if not drag_test.has("t0"):
+		drag_test.t0 = t; drag_test.rel0 = rel.normalized()
+		return
+	var dt_: float = t - drag_test.t0
+	if dt_ < 1.5:
+		main.cam_drag(Vector2(14.0, 3.0))   # ein paar Bilder lang wischen
+	elif dt_ > 2.5:
+		var ang: float = rel.normalized().angle_to(drag_test.rel0)
+		drag_test.done = true
+		print("DRAGTEST ", "OK" if ang > 0.35 else "FEHLER", " Winkel=", snappedf(ang, 0.01))
+		_shot("wischen")
 
 ## Mondlandung: wie ein Kind mit Knöpfen (oder nur der Computer-Knopf mit --computer)
 func _ml_pilot(M, v, st: Dictionary) -> void:

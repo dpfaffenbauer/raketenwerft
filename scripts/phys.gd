@@ -252,6 +252,7 @@ static func predict(x: float, y: float, vx: float, vy: float, t: float, cd_a: fl
 	var last_a := atan2(y, x)
 	var moon_min := INF
 	var moon_min_t := 0.0
+	var moon_min_far := false   # am mondnächsten Punkt hinter dem Mond (von der Erde aus gesehen)?
 	var left_earth := false
 	var max_r := 0.0
 	var res := {}
@@ -276,6 +277,7 @@ static func predict(x: float, y: float, vx: float, vy: float, t: float, cd_a: fl
 		swept += ang_diff(an, last_a); last_a = an
 		if dm < moon_min:
 			moon_min = dm; moon_min_t = T
+			moon_min_far = (x - RM * cos(ma)) * cos(ma) + (y - RM * sin(ma)) * sin(ma) > 0.0
 		max_r = max(max_r, r)
 		if r > 150000.0:
 			left_earth = true
@@ -301,6 +303,7 @@ static func predict(x: float, y: float, vx: float, vy: float, t: float, cd_a: fl
 	res.pts = pts
 	res.moon_min = moon_min
 	res.moon_min_t = moon_min_t
+	res.moon_far = moon_min_far
 	res.left_earth = left_earth
 	res.max_r = max_r
 	return res
