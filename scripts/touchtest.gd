@@ -10,6 +10,7 @@ func _ready() -> void:
 	Input.emulate_touch_from_mouse = true
 	await get_tree().create_timer(1.0).timeout
 	main.open_hangar(1)
+	main.hangar_preset("orbit")   # unabhängig vom gespeicherten Spielstand immer dieselbe Liste
 	await _frames(20)
 	var sc: ScrollContainer = main.ui.rows_box.get_parent()
 	var bar := sc.get_v_scroll_bar()

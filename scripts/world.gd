@@ -282,10 +282,10 @@ void fragment(){
 	float cosv = max(dot(p, V), 0.0);
 	float col_up = 1600.0 * (1.0 - exp(-hc / 1600.0));
 	float od = min(col_up / max(cosv, 0.025), dist * exp(-hc / 3200.0) * 0.35) / 1600.0;
-	if (calt > 9500.0) od = (1.0 / max(cosv, 0.025)) * 0.55;
+	if (calt > 9500.0) od = (1.0 / max(cosv, 0.025)) * 0.26;   // aus dem Orbit: klare Sicht nach unten, Dunst nur am Horizont
 	od = min(od, 40.0);
 	vec3 ext = exp(-(BETA_R + BETA_M) * od * 0.55);
-	vec3 scat = (1.0 - exp(-(BETA_R * 1.1 + BETA_M) * od * 0.55)) * (sqrt(sun_tint(max(ndlp, 0.0))) * 1.1 + vec3(0.02, 0.03, 0.05)) * smoothstep(-0.18, 0.1, ndlp);
+	vec3 scat = (1.0 - exp(-(BETA_R * 1.1 + BETA_M) * od * 0.55)) * (sqrt(sun_tint(max(ndlp, 0.0))) * 0.85 + vec3(0.02, 0.03, 0.05)) * smoothstep(-0.18, 0.1, ndlp);
 	lit = lit * ext + scat;
 	ALBEDO = lit;
 }
@@ -373,6 +373,13 @@ void fragment(){
 	float g = 0.76;
 	float phM = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cth, 1.5) * 0.08;
 	vec3 c = sum * BETA_R * phR * 2.0 + vec3(sumM * BETA_M * phM * 2.0);
+	// Blick nach unten auf die Erde: weniger Streulicht, sonst liegt ein milchiger Schleier über
+	// Meer und Land (die Spiel-Atmosphäre ist im Verhältnis viel dicker als die echte).
+	// Je flacher der Blick (Richtung Horizont), desto mehr Dunst bleibt – wie in echt.
+	if (tp.x > 0.0) {
+		float down = clamp(-dot(rd, normalize(ro)), 0.0, 1.0);
+		c *= mix(0.55, 0.22, smoothstep(0.15, 0.7, down));
+	}
 	ALBEDO = c;
 	ALPHA = 1.0;
 }
