@@ -7,6 +7,7 @@ extends RefCounted
 
 const P := preload("res://scripts/phys.gd")
 const Parts := preload("res://scripts/parts.gd")
+const Q := preload("res://scripts/quality.gd")   # Grafik-Stufen: auf dem iPad weniger Staub und einfacherer Boden
 
 const LM_S := 0.8                 # Mondfähre im Spiel: echte Maße mal 0,8
 const DESC_H := 3.26 * LM_S       # Abstiegsstufe: Fußteller bis Oberkante
@@ -224,6 +225,7 @@ uniform vec2 flat_at = vec2(0.0);
 uniform float flat_r = 22.0;
 uniform float patch_r = 7000.0;
 uniform float bright = 0.62;
+uniform int detail = 2;   // Grafik-Stufe: 0 = weniger Rauschen gerechnet (iPad), die Krater-Texturen bleiben
 varying vec2 lxz;
 varying vec3 mdir;
 varying float rr;
@@ -238,10 +240,14 @@ void fragment(){
 	vec3 p = normalize(mdir);
 	// dieselbe Färbung wie die Mondkugel von weitem
 	// (etwas sparsamer als die Kugel: die feinsten Rausch-Stufen übernehmen hier die Krater-Texturen – schont das iPad)
-	float n = snoise(p * 3.0) * 0.5 + snoise(p * 9.0) * 0.25 + snoise(p * 30.0) * 0.12;
+	float n = snoise(p * 3.0) * 0.5 + snoise(p * 9.0) * 0.25;
 	float maria = smoothstep(0.05, 0.35, snoise(p * 1.4 + 3.0));
+	float cr = 0.0;
+	if (detail > 0) {
+		n += snoise(p * 30.0) * 0.12;
+		cr = 1.0 - abs(snoise(p * 16.0));
+	}
 	vec3 col = mix(vec3(0.66, 0.65, 0.63), vec3(0.36, 0.36, 0.37), maria) * (0.85 + 0.3 * n);
-	float cr = 1.0 - abs(snoise(p * 16.0));
 	col *= 0.9 + 0.14 * pow(cr, 8.0);
 	vec3 far_col = col * (0.015 + 1.15 * max(dot(p, sun_dir), 0.0));
 	// Krater in vier Größen, aus der Nähe immer feiner; am Landeplatz eben
@@ -304,6 +310,7 @@ static func surface() -> MeshInstance3D:
 	var cm := crater_maps()
 	m.set_shader_parameter("craters", cm[0]); m.set_shader_parameter("crater_alb", cm[1]); m.set_shader_parameter("grain", grain_map())
 	m.set_shader_parameter("sun_dir", P.sun_dir()); m.set_shader_parameter("patch_r", PATCH_R)
+	m.set_shader_parameter("detail", int(Q.v("detail")))
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 50.0
@@ -333,7 +340,7 @@ void fragment(){
 ## Staub, den das Triebwerk vom Boden bläst. Ohne Luft fliegt er schnell und flach davon.
 static func dust() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
-	p.amount = 600; p.lifetime = 1.0; p.emitting = false
+	p.amount = maxi(60, int(600 * Q.v("particles"))); p.lifetime = 1.0; p.emitting = false
 	p.local_coords = true   # der Boden fliegt mit dem Mond um die Erde: Staub muss mit
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
 	p.emission_ring_axis = Vector3.UP; p.emission_ring_radius = 3.5; p.emission_ring_inner_radius = 0.8; p.emission_ring_height = 0.6
@@ -376,7 +383,7 @@ static func _soft() -> Texture2D:
 ## parent sollte mit dem Mond mitfliegen (der Landeplatz), sonst bleibt der Staub im All zurück.
 static func dust_burst(parent: Node, pos: Vector3, up: Vector3, k := 1.0) -> void:
 	var p := dust()
-	p.one_shot = true; p.explosiveness = 0.85; p.amount = int(500 * k); p.lifetime = 1.6
+	p.one_shot = true; p.explosiveness = 0.85; p.amount = maxi(40, int(500 * k * Q.v("particles"))); p.lifetime = 1.6
 	p.initial_velocity_min = 6.0 * k; p.initial_velocity_max = 20.0 * k
 	parent.add_child(p)
 	p.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up.normalized())), pos)
