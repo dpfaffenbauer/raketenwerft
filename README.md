@@ -14,8 +14,12 @@ Mira von der Bodenstation erklärt dabei Raketenwissenschaft – auf Deutsch ode
    Unity, Swesda, die großen Solarflügel und zum Schluss die erste Mannschaft. Jedes Teil ist schwerer als die
    Kapsel (dafür gibt es die ISS-Rakete), die Station wächst sichtbar mit, der Fortschritt wird pro Teil gespeichert
 6. 🌊 **Die ISS kommt heim** – die alte ISS genau zum Punkt Nemo bremsen
-7. 🌙 **Um den Mond herum** – zum Mond und mit der freien Rückkehr wieder heim
-8. ✨ **Freies Fliegen** – bauen und fliegen, was man will
+7. 🎯 **SpaceX-Modus** – die erste Stufe wieder landen wie bei der Falcon 9: MECO rechtzeitig (Reserve-Treibstoff
+   fürs Landen), Stufentrennung, Wende mit Kaltgasdüsen, Gitterflossen, Bremszündung gegen die Hitze, Landezündung
+   und Landebeine. Teil 1 mit Rückflug-Zündung zur Landezone neben dem Startplatz, Teil 2 auf dem Drohnenschiff im Meer.
+   Gestartet wird dafür vom Startplatz an der Küste (wie in Cape Canaveral)
+8. 🌙 **Um den Mond herum** – zum Mond und mit der freien Rückkehr wieder heim
+9. ✨ **Freies Fliegen** – bauen und fliegen, was man will
 
 ## Selbst bauen
 
@@ -32,6 +36,8 @@ Automatisch: Jeder Push auf `main` baut die App auf GitHub Actions und lädt sie
 - `Godot --path . -- --autotest=orbit --speed=6` – Testpilot fliegt eine Mission (`hop`, `orbit`, `moon`, …)
 - `Godot --path . -- --autotest=moon --computer` – nur der Bordcomputer fliegt
 - `Godot --path . -- --autotest=issbau --speed=6` – alle fünf Teile der ISS nacheinander (`--part=3` ab Teil 3, `--only` nur ein Teil)
+- `Godot --path . -- --autotest=spacex --part=1 --speed=6` – SpaceX-Modus (`--part=2`: Drohnenschiff, `--computer`: nur der
+  Bordcomputer, `--sxfail=late|noentry|noland`: absichtlich falsch fliegen)
 - `Godot --path . -- --touchtest` – Wischen und Tippen im Baukasten
 
 ## Herkunft
