@@ -10,6 +10,7 @@ const T := preload("res://scripts/lang.gd")
 const Bau := preload("res://scripts/issbau.gd")
 const Station := preload("res://scripts/station.gd")
 
+var quality: Node
 var world: Node3D
 var flight: Node3D
 var cam: Camera3D
@@ -41,13 +42,15 @@ func _log_fps() -> void:
 		var alt := -1
 		if flight and flight.vessel:
 			alt = int(sqrt(flight.vessel.x * flight.vessel.x + flight.vessel.y * flight.vessel.y) - 60000.0)
-		f.store_line("%d %s %s %s alt=%d gpu=%.1fms cpu=%.1fms draws=%d" % [Engine.get_frames_per_second(), RenderingServer.get_current_rendering_method(), screen, get_viewport().get_visible_rect().size, alt,
+		f.store_line("%d %s %s %s alt=%d gpu=%.1fms cpu=%.1fms draws=%d prims=%d %s" % [Engine.get_frames_per_second(), RenderingServer.get_current_rendering_method(), screen, get_viewport().get_visible_rect().size, alt,
 			RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()),
-			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), quality.describe()])
 
 func _ready() -> void:
-	if OS.has_feature("simulator") or OS.has_feature("mobile"):   # Messwert für Tests: Bilder pro Sekunde + Renderer -> user://fps.log
-		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	# Grafik-Qualität zuerst: Welt und Flug lesen ihre Stufe beim Aufbau
+	quality = preload("res://scripts/quality.gd").new(); add_child(quality)
+	if OS.has_feature("simulator") or OS.has_feature("mobile") or quality.log_fps:   # Messwert für Tests: Bilder pro Sekunde + Renderer -> user://fps.log
 		var t := Timer.new(); t.wait_time = 3.0; t.autostart = true; add_child(t)
 		t.timeout.connect(_log_fps)
 	_load_progress()
@@ -145,6 +148,9 @@ func _world_visible(on: bool) -> void:
 		title_paul.visible = on and screen == "title"
 	world.sun_light.visible = on
 	hangar.visible = not on
+	if not on:   # Hallenlicht: neutral, nicht zu dunkel
+		world.env.ambient_light_color = Color(0.66, 0.69, 0.74)
+		world.env.ambient_light_energy = 0.75
 
 func show_title() -> void:
 	screen = "title"
@@ -246,30 +252,13 @@ var hangar_paul: Node3D
 var title_paul: Node3D
 
 func _build_hangar() -> void:
-	hangar = Node3D.new(); add_child(hangar)
-	hangar.add_child(Toon.studio_backdrop())
-	# glänzender Studioboden
-	var floor_m := W.cyl(120, 120, 0.4, Toon.plastic(Color(0.62, 0.74, 0.95), 0.28, 0.5), 96); floor_m.position.y = -0.2; hangar.add_child(floor_m)
-	var ring := Toon.torus(14.0, 15.2, Toon.plastic(Color(1.0, 0.82, 0.25), 0.3, 0.7)); ring.scale = Vector3(1, 0.25, 1); ring.position.y = 0.05; hangar.add_child(ring)
-	var plate := W.cyl(8, 8.8, 0.9, Toon.plastic(Color(0.35, 0.55, 0.95), 0.3, 0.7), 64); plate.position.y = 0.45; plate.name = "Plate"; hangar.add_child(plate)
-	var plate_top := W.cyl(7.6, 7.6, 0.12, Toon.plastic(Color(0.95, 0.97, 1.0), 0.25, 0.7), 64); plate_top.position.y = 0.95; plate.add_child(plate_top); plate_top.position = Vector3(0, 0.5, 0)
-	# bunte Spielzeugkisten und Gerüst
-	for c in [[-24, 12, Color(0.95, 0.3, 0.35), 4.5], [-27.5, 17, Color(1.0, 0.78, 0.2), 3.2], [23, 14, Color(0.3, 0.8, 0.5), 4.0], [27, 9, Color(0.55, 0.45, 0.95), 3.0]]:
-		var crate := W.box(Vector3(c[3], c[3], c[3]), Toon.plastic(c[2], 0.35, 0.7)); crate.position = Vector3(c[0], c[3] / 2.0, c[1]); crate.rotation.y = c[0] * 0.1; hangar.add_child(crate)
-	for xz in [[-13, -8], [13, -9]]:
-		var tw := Toon.capsule(0.7, 60.0, Toon.plastic(Color(1.0, 0.82, 0.25), 0.35, 0.6)); tw.position = Vector3(xz[0], 30, xz[1]); hangar.add_child(tw)
+	# Montagehalle (hangar.gd): Boden, Wände, Kran, Arbeitsbühnen, Drehscheibe „Plate“, Hallenlicht
+	hangar = preload("res://scripts/hangar.gd").build(); add_child(hangar)
 	# Paul steht neben der Rakete
 	hangar_paul = Toon.astronaut()
-	hangar_paul.scale = Vector3.ONE * 4.2
-	hangar_paul.position = Vector3(5.0, 1.0, 5.2); hangar_paul.rotation.y = 0.35
+	hangar_paul.scale = Vector3.ONE * 1.8   # etwas größer als echt, damit man ihn neben der Rakete gut sieht
+	hangar_paul.position = Vector3(5.4, 1.0, 5.6); hangar_paul.rotation.y = 0.3
 	hangar.add_child(hangar_paul)
-	# Studiolicht: warmes Hauptlicht mit Schatten, kühles Kantenlicht, weiches Fülllicht
-	var key := DirectionalLight3D.new(); key.light_energy = 1.3; key.light_color = Color(1.0, 0.95, 0.88); key.shadow_enabled = true
-	key.directional_shadow_max_distance = 150.0; key.shadow_blur = 2.5
-	hangar.add_child(key); key.set_meta("dir", Vector3(-0.5, -0.8, -0.6))
-	var rim := DirectionalLight3D.new(); rim.light_energy = 0.9; rim.light_color = Color(0.7, 0.85, 1.0)
-	hangar.add_child(rim); rim.set_meta("dir", Vector3(0.6, -0.2, 0.9))
-	var fill := OmniLight3D.new(); fill.omni_range = 150; fill.light_energy = 0.8; fill.light_color = Color(0.9, 0.95, 1.0); fill.position = Vector3(10, 25, 40); hangar.add_child(fill)
 	hangar.position = Vector3(0, 0, 5.0e5)
 	hangar.visible = false
 	hangar_ready_lights = true
