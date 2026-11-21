@@ -103,15 +103,19 @@ static func design_stats(d: Dictionary) -> Dictionary:
 	return {"dv": total, "twr": th / (mass * P.G0), "mass": mass, "height": height}
 
 # ---------- Shader für Flamme und Plasma ----------
+## Abgasstrahl (additiv, leuchtet über das Glühen): heller Kern mit Machschen Knoten (Schockdiamanten)
+## in Bodennähe, außen ein flackernder orangefarbener Mantel. Im Vakuum wird der Strahl breit, durchsichtig und bläulich.
 const FLAME_SHADER := """
 shader_type spatial;
-render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
 uniform float power = 1.0;
 uniform float vac = 0.0;
-uniform vec3 hot = vec3(1.0, 0.97, 0.6);
-uniform vec3 mid = vec3(1.0, 0.62, 0.08);
-uniform vec3 tail = vec3(1.0, 0.25, 0.08);
+uniform vec3 hot = vec3(1.0, 0.78, 0.45);
+uniform vec3 mid = vec3(1.0, 0.45, 0.1);
+uniform vec3 tail = vec3(0.85, 0.22, 0.05);
 uniform float diamonds = 1.0;
+uniform float core = 0.0;
+uniform float gain = 1.0;
 varying float t;
 varying vec3 lp;
 float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -121,20 +125,52 @@ float vn(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 *
 void vertex(){ t = clamp(0.5 - VERTEX.y, 0.0, 1.0); lp = VERTEX; }
 void fragment(){
 	float edge = abs(dot(NORMAL, VIEW));
-	vec3 q = vec3(lp.x * 3.0, lp.y * 6.0 + TIME * 9.0, lp.z * 3.0);
-	float n = vn(q) * 0.6 + vn(q * 2.3 + 7.0) * 0.4;
-	float fl = 0.75 + 0.45 * n;
-	vec3 c = mix(hot, mid, smoothstep(0.0, 0.42, t));
-	c = mix(c, tail, smoothstep(0.42, 1.0, t));
-	c = mix(c, vec3(0.55, 0.7, 1.0), vac * 0.5 * smoothstep(0.05, 0.7, t));
-	float sd = pow(max(0.0, sin(t * 38.0 - 1.2)), 10.0) * (1.0 - smoothstep(0.0, 0.55, t)) * (1.0 - vac) * diamonds;
-	float core = smoothstep(0.35, 0.0, t) * pow(edge, 3.0);
-	float a = pow(1.0 - t, 1.25) * pow(edge, 1.1 + vac) * fl * power * (1.0 - vac * 0.45);
-	ALBEDO = c * (1.5 + core * 1.5) + vec3(1.0, 0.95, 0.7) * sd * 2.0;
-	ALPHA = clamp(a * 1.6, 0.0, 0.95);
+	vec3 q = vec3(lp.x * 4.0, lp.y * 9.0 + TIME * 16.0, lp.z * 4.0);
+	float n = vn(q) * 0.55 + vn(q * 2.3 + 7.0) * 0.3 + vn(q * 5.1 + 3.0) * 0.15;
+	vec3 c = mix(hot, mid, smoothstep(0.0, 0.35, t));
+	c = mix(c, tail, smoothstep(0.35, 1.0, t));
+	c = mix(c, vec3(0.45, 0.55, 1.0), vac * 0.6 * smoothstep(0.02, 0.5, t));
+	float I;
+	if (core > 0.5) {
+		// Kern: kurz, fast weiß, mit Schockdiamanten
+		float sd = pow(max(0.0, sin(t * 34.0 - 1.4)), 6.0) * (1.0 - smoothstep(0.1, 0.75, t)) * (1.0 - vac) * diamonds;
+		I = pow(1.0 - t, 2.2) * pow(edge, 2.0) * (1.3 + sd * 3.0);
+		c = mix(c, vec3(1.0, 0.9, 0.7), 0.45);
+	} else {
+		float flick = 0.55 + 0.75 * n;
+		I = pow(1.0 - t, 1.1 + vac) * pow(edge, 1.4) * flick * (1.0 - vac * 0.55) * 1.4;
+		I *= smoothstep(0.0, 0.05, t + 0.02);
+	}
+	ALBEDO = c * I * power * gain * 1.15;
+}
+"""
+## Wiedereintritt: glühende Luft vor dem Hitzeschild (rosa-orange) und ein langer heller Schweif
+const PLASMA_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
+uniform float power = 0.0;
+varying float t;
+varying vec3 lp;
+float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+		mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+void vertex(){ t = clamp(0.5 - VERTEX.y, 0.0, 1.0); lp = VERTEX; }
+void fragment(){
+	float edge = abs(dot(NORMAL, VIEW));
+	vec3 q = vec3(lp.x * 5.0, lp.y * 10.0 + TIME * 22.0, lp.z * 5.0);
+	float n = vn(q) * 0.6 + vn(q * 2.7 + 5.0) * 0.4;
+	vec3 front = vec3(1.0, 0.82, 0.62);
+	vec3 pink = vec3(1.0, 0.36, 0.42);
+	vec3 orange = vec3(1.0, 0.42, 0.1);
+	vec3 c = mix(front, mix(orange, pink, 0.45), smoothstep(0.0, 0.25, t));
+	c = mix(c, vec3(0.6, 0.18, 0.3), smoothstep(0.4, 1.0, t));
+	float I = pow(1.0 - t, 1.6) * pow(edge, 1.3) * (0.6 + 0.8 * n) * (1.0 + 2.5 * (1.0 - smoothstep(0.0, 0.12, t)));
+	ALBEDO = c * I * power * 3.4;
 }
 """
 static var _flame_shader: Shader
+static var _plasma_shader: Shader
 static func flame_material(power := 1.0) -> ShaderMaterial:
 	if _flame_shader == null:
 		_flame_shader = Shader.new(); _flame_shader.code = FLAME_SHADER
@@ -143,29 +179,39 @@ static func flame_material(power := 1.0) -> ShaderMaterial:
 	return mm
 
 ## Flamme: Kegel mit Spitze nach unten, Ursprung an der Düse. Länge über scale.y.
+## Zwei Teile: äußerer Mantel (Meta "mat") und heller Kern (Meta "core"); flame_vac() stellt beide ein.
 static func make_flame(r: float) -> Node3D:
 	var root := Node3D.new()
-	var cm := CylinderMesh.new(); cm.top_radius = 1.0; cm.bottom_radius = 0.02; cm.height = 1.0; cm.radial_segments = 28; cm.rings = 6; cm.cap_top = false; cm.cap_bottom = false
+	var cm := CylinderMesh.new(); cm.top_radius = 1.0; cm.bottom_radius = 0.04; cm.height = 1.0; cm.radial_segments = 24; cm.rings = 8; cm.cap_top = false; cm.cap_bottom = false
 	var fmat := flame_material()
-	for k in 2:
-		var mi := MeshInstance3D.new(); mi.mesh = cm; mi.material_override = fmat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.position.y = -0.5
-		if k == 1:
-			mi.scale = Vector3(0.55, 0.7, 0.55); mi.position.y = -0.35
-		root.add_child(mi)
+	var cmat := flame_material()
+	cmat.set_shader_parameter("core", 1.0)
+	var outer := MeshInstance3D.new(); outer.mesh = cm; outer.material_override = fmat
+	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	outer.position.y = -0.5; outer.scale = Vector3(1.15, 1.0, 1.15)
+	root.add_child(outer)
+	var inner := MeshInstance3D.new(); inner.mesh = cm; inner.material_override = cmat
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner.scale = Vector3(0.62, 0.55, 0.62); inner.position.y = -0.275
+	root.add_child(inner)
 	root.set_meta("r", r)
 	root.set_meta("mat", fmat)
+	root.set_meta("core", cmat)
 	root.visible = false
 	return root
 
+## Luftdruck auf beide Flammenteile anwenden (0 = Meereshöhe, 1 = Vakuum)
+static func flame_vac(fl: Node3D, vac: float) -> void:
+	(fl.get_meta("mat") as ShaderMaterial).set_shader_parameter("vac", vac)
+	if fl.has_meta("core"):
+		(fl.get_meta("core") as ShaderMaterial).set_shader_parameter("vac", vac)
+
 static func make_plasma() -> MeshInstance3D:
-	var cm := CylinderMesh.new(); cm.top_radius = 1.0; cm.bottom_radius = 0.05; cm.height = 1.0; cm.radial_segments = 32; cm.rings = 6; cm.cap_top = false; cm.cap_bottom = false
-	var pm := flame_material(0.0)
-	pm.set_shader_parameter("hot", Vector3(1.0, 0.95, 0.8))
-	pm.set_shader_parameter("mid", Vector3(1.0, 0.45, 0.1))
-	pm.set_shader_parameter("tail", Vector3(1.0, 0.25, 0.35))
-	pm.set_shader_parameter("diamonds", 0.0)
+	if _plasma_shader == null:
+		_plasma_shader = Shader.new(); _plasma_shader.code = PLASMA_SHADER
+	var cm := CylinderMesh.new(); cm.top_radius = 1.0; cm.bottom_radius = 0.08; cm.height = 1.0; cm.radial_segments = 28; cm.rings = 8; cm.cap_top = false; cm.cap_bottom = false
+	var pm := ShaderMaterial.new(); pm.shader = _plasma_shader
+	pm.set_shader_parameter("power", 0.0)
 	var mi := MeshInstance3D.new(); mi.mesh = cm; mi.material_override = pm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visible = false
@@ -174,30 +220,61 @@ static func make_plasma() -> MeshInstance3D:
 # ---------- 3D-Teile ----------
 const Gfx := preload("res://scripts/gfx.gd")
 static var _mats := {}
+## Realistische Materialien: weiß lackiertes Metall, Kohlefaser, Stahl, Hitzeschild …
 static func m(name: String) -> Material:
 	if _mats.is_empty():
 		var T := preload("res://scripts/toon.gd")
-		_mats.white = T.plastic(Color(0.97, 0.97, 0.99), 0.32, 0.7)
-		_mats.dark = T.plastic(Color(0.22, 0.24, 0.3), 0.4, 0.5)
-		_mats.metal = T.plastic(Color(0.72, 0.76, 0.84), 0.3, 0.6)
-		_mats.copper = T.plastic(Color(1.0, 0.55, 0.15), 0.3, 0.7)
-		_mats.gold = T.plastic(Color(1.0, 0.78, 0.2), 0.3, 0.7)
-		_mats.shield = T.plastic(Color(0.45, 0.3, 0.2), 0.6, 0.2)
-		_mats.glass = T.plastic(Color(0.3, 0.75, 1.0), 0.05, 1.0)
-		_mats.chute = T.plastic(Color(1.0, 0.45, 0.1), 0.5, 0.3).duplicate()
-		_mats.chute2 = T.plastic(Color(1, 1, 1), 0.5, 0.3).duplicate()
-		_mats.black = T.plastic(Color(0.12, 0.12, 0.15), 0.4, 0.4)
+		var tt := Gfx.tank_textures()
+		var white := StandardMaterial3D.new()
+		white.albedo_texture = tt[0]; white.normal_enabled = true; white.normal_texture = tt[1]; white.normal_scale = 0.5
+		white.roughness_texture = tt[2]; white.roughness = 1.0; white.metallic = 0.0; white.metallic_specular = 0.45
+		white.albedo_color = Color(0.92, 0.92, 0.91)
+		_mats.tank = white
+		_mats.white = W.mat(Color(0.86, 0.86, 0.85), 0.55, 0.0)
+		_mats.dark = W.mat(Color(0.10, 0.10, 0.11), 0.6, 0.3)
+		_mats.carbon = W.mat(Color(0.07, 0.07, 0.075), 0.45, 0.2)
+		_mats.metal = W.mat(Color(0.62, 0.63, 0.64), 0.4, 0.85)
+		_mats.copper = W.mat(Color(0.72, 0.45, 0.28), 0.35, 0.9)
+		_mats.gold = W.mat(Color(0.75, 0.58, 0.28), 0.35, 0.9)
+		_mats.shield = W.mat(Color(0.13, 0.10, 0.08), 0.85, 0.0)
+		_mats.shield.emission_enabled = true; _mats.shield.emission = Color(1.0, 0.38, 0.08); _mats.shield.emission_energy_multiplier = 0.0
+		_mats.glass = W.mat(Color(0.04, 0.05, 0.06), 0.08, 0.5)
+		_mats.chute = W.mat(Color(0.86, 0.36, 0.10), 0.75, 0.0)
+		_mats.chute2 = W.mat(Color(0.88, 0.87, 0.84), 0.75, 0.0)
+		_mats.black = W.mat(Color(0.06, 0.06, 0.065), 0.5, 0.1)
 		for k in ["chute", "chute2"]:
 			_mats[k].cull_mode = BaseMaterial3D.CULL_DISABLED
 		for i in STAGE_COLORS.size():
-			_mats["c%d" % i] = T.plastic(STAGE_COLORS[i].lightened(0.05), 0.3, 0.8)
+			_mats["c%d" % i] = T.plastic(STAGE_COLORS[i], 0.45, 0.2)
 	return _mats[name]
 
+static var _bell_mesh: Mesh
+static var _bell_tex: Array = []
+## Düsenglocke (Ursprung an der Austrittskante, Höhe 1, Radius 1) mit UVs: v=0 Hals, v=1 Austritt
+static func _bell() -> MeshInstance3D:
+	if _bell_mesh == null:
+		var prof := Gfx.bell_profile(0.3, 1.0, 1.0)
+		_bell_mesh = Gfx.lathe(prof, null, 40).mesh
+		# Anlauffarben: am Hals blau-violett und golden, zum Rand dunkles Grau-Braun
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.12, 0.3, 0.55, 1.0])
+		g.colors = PackedColorArray([Color(0.30, 0.26, 0.34), Color(0.45, 0.34, 0.22), Color(0.30, 0.28, 0.27), Color(0.2, 0.19, 0.19), Color(0.13, 0.12, 0.12)])
+		var gt := GradientTexture2D.new(); gt.gradient = g; gt.fill_from = Vector2(0, 0); gt.fill_to = Vector2(0, 1); gt.width = 4; gt.height = 64
+		var ge := Gradient.new()
+		ge.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+		ge.colors = PackedColorArray([Color(1.0, 0.55, 0.25), Color(0.9, 0.3, 0.07), Color(0.55, 0.12, 0.02)])
+		var et := GradientTexture2D.new(); et.gradient = ge; et.fill_from = Vector2(0, 0); et.fill_to = Vector2(0, 1); et.width = 4; et.height = 64
+		_bell_tex = [gt, et]
+	var mi := MeshInstance3D.new(); mi.mesh = _bell_mesh
+	return mi
+
 static func _bell_mat() -> StandardMaterial3D:
-	# eigene Kopie pro Düse, damit sie beim Feuern glühen kann
-	var b: StandardMaterial3D = m("dark").duplicate()
+	# eigene Kopie pro Düse, damit sie beim Feuern glühen kann (flight.gd regelt emission_energy_multiplier)
+	_bell()
+	var b := StandardMaterial3D.new()
+	b.albedo_texture = _bell_tex[0]; b.metallic = 0.8; b.roughness = 0.42
 	b.cull_mode = BaseMaterial3D.CULL_DISABLED
-	b.emission_enabled = true; b.emission = Color(1.0, 0.35, 0.08); b.emission_energy_multiplier = 0.0
+	b.emission_enabled = true; b.emission = Color(1, 1, 1); b.emission_texture = _bell_tex[1]; b.emission_energy_multiplier = 0.0
 	return b
 
 static var _font: FontVariation
@@ -230,66 +307,112 @@ static func tint(node: Node, mat_name: String, mat: Material) -> void:
 
 static func build_capsule() -> Node3D:
 	var g := Node3D.new()
-	g.add_child(model("capsule"))
+	var cap := model("capsule")
+	_realistic(cap)
+	g.add_child(cap)
 	var chute := make_chute()
 	g.add_child(chute)
 	g.set_meta("chute", chute)
 	return g
 
-## Fallschirm (eingeklappt), Leinen beginnen bei y=2,8
+## Blender-Materialien (früher Spielzeug-Glanz) durch realistische ersetzen
+static func _realistic(n: Node) -> void:
+	tint(n, "White", m("white"))
+	tint(n, "Accent", m("metal"))
+	tint(n, "Shield", m("shield"))
+	tint(n, "Glass", m("glass"))
+	tint(n, "Metal", m("metal"))
+	tint(n, "Dark", m("carbon"))
+
+static var _chute_tex: Texture2D
+## Fallschirm (eingeklappt), Leinen beginnen bei y=2,8 – orange-weiße Bahnen wie bei echten Kapseln
 static func make_chute() -> Node3D:
 	var chute := Node3D.new(); chute.name = "Chute"
+	if _chute_tex == null:
+		var img := Image.create(64, 32, false, Image.FORMAT_RGB8)
+		for x in 64:
+			for y in 32:
+				var gore := (x / 4) % 2 == 0
+				var band := y > 20 and y < 24
+				var c := Color(0.85, 0.34, 0.09) if gore else Color(0.9, 0.89, 0.86)
+				if band:
+					c = Color(0.9, 0.89, 0.86) if gore else Color(0.85, 0.34, 0.09)
+				img.set_pixel(x, y, c)
+		_chute_tex = ImageTexture.create_from_image(img)
+	var cm: StandardMaterial3D = m("chute").duplicate()
+	cm.albedo_color = Color.WHITE; cm.albedo_texture = _chute_tex
+	cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	var canopy := MeshInstance3D.new(); var sm := SphereMesh.new()
 	sm.radius = 9.0; sm.height = 7.0; sm.is_hemisphere = true; sm.radial_segments = 32; sm.rings = 10
-	canopy.mesh = sm; canopy.material_override = m("chute"); canopy.position.y = 26.0; chute.add_child(canopy)
-	for k in 6:
-		var stripe := MeshInstance3D.new(); var ss := SphereMesh.new()
-		ss.radius = 9.03; ss.height = 7.0; ss.is_hemisphere = true; ss.radial_segments = 32; ss.rings = 10
-		stripe.mesh = ss; stripe.material_override = m("chute2"); stripe.position.y = 26.0; stripe.scale = Vector3(0.12, 1.0, 1.0)
-		stripe.rotation.y = k * PI / 6.0; chute.add_child(stripe)
+	canopy.mesh = sm; canopy.material_override = cm; canopy.position.y = 26.0; chute.add_child(canopy)
 	var im := ImmediateMesh.new()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
-	for k in 12:
-		var a := float(k) / 12.0 * TAU
+	for k in 16:
+		var a := float(k) / 16.0 * TAU
 		im.surface_add_vertex(Vector3(0, 2.8, 0)); im.surface_add_vertex(Vector3(cos(a) * 8.6, 26.0, sin(a) * 8.6))
 	im.surface_end()
-	var lines := MeshInstance3D.new(); lines.mesh = im; lines.material_override = W.mat(Color(0.9, 0.9, 0.9), 1.0, 0.0)
+	var lines := MeshInstance3D.new(); lines.mesh = im; lines.material_override = W.mat(Color(0.75, 0.74, 0.7), 1.0, 0.0)
+	lines.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	chute.add_child(lines)
 	chute.visible = false; chute.scale = Vector3.ONE * 0.01
 	return chute
+
+static var _tank_mesh: Mesh
+static var _ring_mesh: Mesh
+## Tank-Abschnitt (Höhe TANK_H, Unterkante bei 0): Bleche mit Schweißnähten und Nieten (Textur), Stoßringe aus Metall
+static func _tank() -> Node3D:
+	if _tank_mesh == null:
+		_tank_mesh = Gfx.lathe([Vector2(RC, 0.0), Vector2(RC, TANK_H)], null, 48).mesh
+		var tm := TorusMesh.new(); tm.inner_radius = RC - 0.02; tm.outer_radius = RC + 0.045; tm.rings = 48; tm.ring_segments = 6
+		_ring_mesh = tm
+	var g := Node3D.new()
+	var body := MeshInstance3D.new(); body.mesh = _tank_mesh; body.material_override = m("tank"); g.add_child(body)
+	for y in [0.04, TANK_H - 0.04]:
+		var r := MeshInstance3D.new(); r.mesh = _ring_mesh; r.material_override = m("metal"); r.position.y = y; g.add_child(r)
+	return g
+
+static var _band_mesh: Mesh
+## schmaler Farbring (Stufenfarbe) – damit man die Stufen auseinanderhält
+static func _band(mat: Material, y: float, h := 0.32) -> MeshInstance3D:
+	if _band_mesh == null:
+		var cm := CylinderMesh.new(); cm.top_radius = RC + 0.012; cm.bottom_radius = RC + 0.012; cm.height = 1.0; cm.radial_segments = 48; cm.rings = 1
+		cm.cap_top = false; cm.cap_bottom = false
+		_band_mesh = cm
+	var mi := MeshInstance3D.new(); mi.mesh = _band_mesh; mi.material_override = mat
+	mi.scale.y = h; mi.position.y = y
+	return mi
 
 static func build_stage(s: Dictionary, color_idx: int, idx: int) -> Node3D:
 	var g := Node3D.new()
 	var e: Dictionary = ENGINES[s.engine]
 	var stripe := m("c%d" % ((color_idx + idx) % STAGE_COLORS.size()))
 	var top: float = e.h + s.tanks * TANK_H
-	# Halterung und Düse (Blender-Modelle)
+	# Triebwerksteil: dunkle Schubstruktur, darunter die Düse mit Anlauffarben
 	var mount := model("mount"); mount.position.y = e.h - 0.6; g.add_child(mount)
+	tint(mount, "Dark", m("carbon"))
 	var bell_mat := _bell_mat()
-	var bell := model("bell"); bell.scale = Vector3(e.bell, e.h - 0.5, e.bell); g.add_child(bell)
-	tint(bell, "Dark", bell_mat)
+	var bell := _bell(); bell.material_override = bell_mat
+	bell.scale = Vector3(e.bell, e.h - 0.5, e.bell); g.add_child(bell)
+	var throat := W.cyl(e.bell * 0.36, e.bell * 0.3, 0.55, m("dark"), 16); throat.position.y = e.h - 0.5 + 0.2; g.add_child(throat)
 	var flame := make_flame(e.bell); flame.name = "Flame"; g.add_child(flame)
 	g.set_meta("flame", flame)
 	g.set_meta("bell_mat", bell_mat)
-	var body_col: StandardMaterial3D = preload("res://scripts/toon.gd").plastic(STAGE_COLORS[(color_idx + idx) % STAGE_COLORS.size()].lerp(Color.WHITE, 0.25), 0.3, 0.8)
 	for i in s.tanks:
-		var t := model("tank"); t.position.y = e.h + i * TANK_H; g.add_child(t)
-		if i % 2 == 1:
-			tint(t, "White", body_col)
-			tint(t, "Paint", m("white"))
-		else:
-			tint(t, "Paint", stripe)
-	var name_l := _label("PAUL" if idx == 0 else "PAUL %d" % (idx + 1), 0.62, Color(0.1, 0.12, 0.2))
+		var t := _tank(); t.position.y = e.h + i * TANK_H; g.add_child(t)
+	# Stufenfarbe als schmaler Ring oben, Name in schwarzer Schablonenschrift
+	g.add_child(_band(stripe, top - 0.45))
+	var name_l := _label("PAUL" if idx == 0 else "PAUL %d" % (idx + 1), 0.62, Color(0.06, 0.06, 0.07))
 	name_l.rotation = Vector3(0, 0, PI / 2.0)
-	name_l.position = Vector3(0, e.h + s.tanks * TANK_H * 0.55, RC + 0.035)
+	name_l.position = Vector3(0, e.h + s.tanks * TANK_H * 0.55, RC + 0.02)
 	g.add_child(name_l)
 	var dec := model("decoupler"); dec.position.y = top; g.add_child(dec)
+	tint(dec, "Dark", m("carbon")); tint(dec, "Accent", m("metal"))
 	if s.get("fins", false):
 		for k in 4:
 			var a := (k + 0.5) / 4.0 * TAU
 			var holder := Node3D.new(); holder.rotation.y = -a
 			var fin := model("fin"); fin.position = Vector3(RC * 0.92, e.h + 0.1, 0)
-			tint(fin, "Paint", stripe)
+			tint(fin, "Paint", m("white"))
 			holder.add_child(fin); g.add_child(holder)
 	var nb: int = s.get("boosters", 0)
 	if nb > 0:
@@ -299,7 +422,9 @@ static func build_stage(s: Dictionary, color_idx: int, idx: int) -> Node3D:
 			var a := float(k) / nb * TAU
 			var bg := Node3D.new()
 			var bm := model("booster"); bg.add_child(bm)
+			tint(bm, "White", m("white"))
 			tint(bm, "Paint", stripe)
+			tint(bm, "Accent", m("dark"))
 			tint(bm, "Dark", _bell_mat())
 			for yy in [2.2, 8.0]:
 				var strut := W.box(Vector3(0.12, 0.12, 0.45), m("metal")); strut.rotation.y = -a

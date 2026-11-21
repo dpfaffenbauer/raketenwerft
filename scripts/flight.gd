@@ -5,6 +5,8 @@ const P := preload("res://scripts/phys.gd")
 const Parts := preload("res://scripts/parts.gd")
 const Vessel := preload("res://scripts/vessel.gd")
 const W := preload("res://scripts/world.gd")
+const Fx := preload("res://scripts/fx.gd")
+const Q := preload("res://scripts/quality.gd")
 
 var main: Node
 var world: Node3D
@@ -76,21 +78,60 @@ var pressed := {}
 # Effekte
 var smoke: GPUParticles3D
 var launch_cloud: GPUParticles3D
+var trench_cloud: GPUParticles3D
 var sparks: CPUParticles3D
 var smoke_tpl: CPUParticles3D
 var nozzle_light: OmniLight3D
 var vapor: MeshInstance3D
 var streaks: CPUParticles3D
 var sci := {}             # Raketenwissenschaft: was schon erklärt wurde + Messwerte
+var smoke_k := 1.0        # Rauch-Regler (0..1), z. B. leiser Rauch bei einer Landung; mal Qualitätsstufe -> amount_ratio
 
 func _ready() -> void:
-	smoke = _gpu_smoke(1500, 8.0, 2.0, 6.0, Color(0.95, 0.95, 0.95, 0.75))
-	launch_cloud = _gpu_smoke(260, 8.0, 3.0, 13.0, Color(0.97, 0.97, 0.97, 0.85))
-	var lpm: ParticleProcessMaterial = launch_cloud.process_material
-	lpm.direction = Vector3(0, 1, 0); lpm.spread = 88.0; lpm.flatness = 0.75
-	lpm.initial_velocity_min = 15.0; lpm.initial_velocity_max = 45.0; lpm.damping_min = 3.0; lpm.damping_max = 6.0
-	sparks = _make_particles(500, 1.0, Color(1.0, 0.6, 0.2, 0.9), 2.0, 1.0, true)
+	# Abgaswolke: beleuchteter Rauch, unten von der Flamme orange angestrahlt
+	smoke = Fx.smoke_particles(1100, 7.0, Fx.smoke_material(0.0, Color(1.0, 0.5, 0.15) * 2.2, 0.06))
+	smoke.fixed_fps = 60
+	var spm := ParticleProcessMaterial.new()
+	spm.direction = Vector3(0, -1, 0); spm.spread = 6.0
+	spm.initial_velocity_min = 30.0; spm.initial_velocity_max = 55.0
+	spm.damping_min = 7.0; spm.damping_max = 12.0
+	spm.angle_min = 0.0; spm.angle_max = 360.0; spm.angular_velocity_min = -8.0; spm.angular_velocity_max = 8.0
+	spm.scale_min = 4.5; spm.scale_max = 7.0
+	spm.scale_curve = Fx.curve([[0.0, 0.25], [0.2, 0.7], [1.0, 1.6]], 2.0)
+	spm.color_ramp = Fx.ramp([[0.0, Color(0.93, 0.92, 0.9, 0.0)], [0.07, Color(0.93, 0.92, 0.9, 0.8)], [0.4, Color(0.9, 0.9, 0.9, 0.5)], [1.0, Color(0.86, 0.86, 0.87, 0.0)]])
+	spm.turbulence_enabled = true; spm.turbulence_noise_strength = 2.0; spm.turbulence_noise_scale = 7.0
+	spm.turbulence_influence_min = 0.02; spm.turbulence_influence_max = 0.08
+	smoke.process_material = spm
+	add_child(smoke)
+	# Startwolke: Wasserdampf vom Schallschutz-Wasser, rollt rundherum über den Beton
+	launch_cloud = Fx.smoke_particles(320, 9.0, Fx.smoke_material(0.0, Color(1.0, 0.48, 0.14) * 3.0, 0.12))
+	var lpm := ParticleProcessMaterial.new()
+	lpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE; lpm.emission_sphere_radius = 3.0
+	lpm.direction = Vector3(0, 0.25, 0); lpm.spread = 180.0; lpm.flatness = 0.85
+	lpm.initial_velocity_min = 26.0; lpm.initial_velocity_max = 55.0; lpm.damping_min = 4.0; lpm.damping_max = 6.5
+	lpm.gravity = Vector3(0, 1.6, 0)
+	lpm.angle_min = 0.0; lpm.angle_max = 360.0; lpm.angular_velocity_min = -6.0; lpm.angular_velocity_max = 6.0
+	lpm.scale_min = 13.0; lpm.scale_max = 21.0
+	lpm.scale_curve = Fx.curve([[0.0, 0.3], [0.3, 0.9], [1.0, 1.7]], 2.0)
+	lpm.color_ramp = Fx.ramp([[0.0, Color(0.95, 0.95, 0.95, 0.0)], [0.05, Color(0.95, 0.95, 0.95, 0.95)], [0.6, Color(0.93, 0.93, 0.94, 0.55)], [1.0, Color(0.92, 0.92, 0.93, 0.0)]])
+	lpm.turbulence_enabled = true; lpm.turbulence_noise_strength = 2.5; lpm.turbulence_noise_scale = 12.0
+	lpm.turbulence_influence_min = 0.02; lpm.turbulence_influence_max = 0.07
+	launch_cloud.process_material = lpm
+	add_child(launch_cloud)
+	# Flammengraben: eine dicke Wolke schießt seitlich aus dem Graben (nach +x am Startplatz)
+	trench_cloud = Fx.smoke_particles(260, 10.0, Fx.smoke_material(0.0, Color(1.0, 0.5, 0.16) * 0.8, 0.06))
+	var tpm: ParticleProcessMaterial = lpm.duplicate()
+	tpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX; tpm.emission_box_extents = Vector3(2.0, 1.0, 3.0)
+	tpm.direction = Vector3(1, 0.35, 0); tpm.spread = 14.0; tpm.flatness = 0.4
+	tpm.initial_velocity_min = 45.0; tpm.initial_velocity_max = 80.0; tpm.damping_min = 6.0; tpm.damping_max = 9.0
+	tpm.gravity = Vector3(0, 2.6, 0)
+	tpm.scale_min = 10.0; tpm.scale_max = 16.0
+	trench_cloud.process_material = tpm
+	add_child(trench_cloud)
+	Q.listen(_on_quality)
+	sparks = _make_particles(300, 0.45, Color(2.0, 0.7, 0.35, 0.9), 0.9, 0.5, true)
 	sparks.damping_min = 2.0; sparks.damping_max = 4.0
+	sparks.local_coords = true   # Funken bleiben als Schweif hinter der Kapsel (sonst bleiben sie bei hoher Geschwindigkeit als Wolke zurück)
 	smoke_tpl = _make_particles(8, 1.0, Color.WHITE, 1.0, 1.0)
 	nozzle_light = OmniLight3D.new(); nozzle_light.light_color = Color(1.0, 0.62, 0.3); nozzle_light.omni_range = 90.0
 	nozzle_light.omni_attenuation = 1.4; nozzle_light.light_energy = 0.0; nozzle_light.shadow_enabled = false
@@ -114,6 +155,15 @@ func _ready() -> void:
 	streaks.color_ramp = sr
 	streaks.visibility_aabb = AABB(Vector3(-1e6, -1e6, -1e6), Vector3(2e6, 2e6, 2e6))
 	add_child(streaks)
+
+## Qualitätsstufe: weniger Rauchflocken auf langsamen Geräten
+func _on_quality(_l: int) -> void:
+	var k: float = Q.v("particles")
+	for p in [smoke, launch_cloud, trench_cloud]:
+		if p:
+			p.amount_ratio = k
+	if sparks:
+		sparks.amount = maxi(60, int(300 * k)) if not sparks.emitting else sparks.amount
 
 func _gpu_smoke(amount: int, life: float, size0: float, size1: float, col: Color) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
@@ -299,12 +349,15 @@ func build_iss() -> Node3D:
 	var g := Node3D.new()
 	var body := Node3D.new(); body.name = "Body"; g.add_child(body)
 	var panels := Node3D.new(); panels.name = "Panels"; g.add_child(panels)
-	var grey := W.mat(Color(0.55, 0.58, 0.64), 0.6, 0.3)
-	var dark := W.mat(Color(0.17, 0.2, 0.25), 0.55, 0.4)
-	var white := W.mat(Color(0.95, 0.96, 0.97), 0.45, 0.1)
-	var metal := W.mat(Color(0.73, 0.76, 0.8), 0.3, 0.85)
-	var gold := W.mat(Color(0.85, 0.65, 0.23), 0.35, 0.9)
-	var panel := W.mat(Color(0.11, 0.2, 0.45), 0.3, 0.6, Color(0.03, 0.06, 0.18))
+	# realistisch: matte Thermodecken, graues Fachwerk, Goldfolie, Solarzellen mit Silbergitter
+	var grey := W.mat(Color(0.52, 0.53, 0.55), 0.6, 0.5)
+	var dark := W.mat(Color(0.16, 0.17, 0.19), 0.6, 0.4)
+	var white := W.mat(Color(0.82, 0.82, 0.79), 0.85, 0.0)
+	var metal := W.mat(Color(0.63, 0.64, 0.66), 0.4, 0.8)
+	var gold := W.mat(Color(0.70, 0.54, 0.26), 0.4, 0.85)
+	var panel := W.mat(Color(1, 1, 1), 0.35, 0.5)
+	panel.albedo_texture = preload("res://scripts/gfx.gd").solar_texture()
+	panel.uv1_triplanar = true; panel.uv1_scale = Vector3(0.18, 0.18, 0.18)
 	body.add_child(W.box(Vector3(104, 2.6, 2.6), grey))
 	for i in range(-48, 49, 6):
 		var b := W.box(Vector3(0.4, 3.2, 3.2), dark); b.position.x = i; body.add_child(b)
@@ -476,7 +529,14 @@ func _debris_landed(d: Dictionary) -> void:
 	d.sea = sea
 	var dist := Vector2(cam.global_position.x - d.x, cam.global_position.y - d.y).length()
 	if dist < 30000.0:
-		splash_fx(d.x, d.y, sea, 3.0 if d.kind == "iss" else 1.4)
+		if sea or d.kind == "iss":
+			splash_fx(d.x, d.y, sea, 3.0 if d.kind == "iss" else 1.4)
+		else:
+			# Stufe oder Booster schlägt an Land auf: kleine Explosion
+			var up := Vector3(d.x, d.y, 0).normalized()
+			Fx.explosion(self, up * P.R, up, 0.7, true)
+			if dist < 8000.0:
+				main.audio.sfx("boom", -6.0)
 	if dist < 6000.0 and sea:
 		main.audio.sfx("splash")
 	if d.kind != "iss":
@@ -484,22 +544,24 @@ func _debris_landed(d: Dictionary) -> void:
 	emit_event("debris", d)
 
 func splash_fx(x: float, y: float, sea: bool, k := 1.0) -> void:
-	var p := CPUParticles3D.new()
-	p.one_shot = true; p.explosiveness = 0.9; p.amount = int(80 * k); p.lifetime = 3.0; p.local_coords = false
-	p.mesh = smoke_tpl.mesh
-	p.direction = Vector3(0, 1, 0); p.spread = 50.0
-	p.initial_velocity_min = 10.0 * k; p.initial_velocity_max = 35.0 * k
-	p.gravity = Vector3(0, -12, 0)
-	p.damping_min = 1.0; p.damping_max = 2.0
-	p.scale_amount_min = 2.0 * k; p.scale_amount_max = 4.0 * k
-	var col := Color(0.92, 0.96, 1.0, 0.85) if sea else Color(0.6, 0.5, 0.38, 0.75)
-	var ramp := Gradient.new(); ramp.set_color(0, col); ramp.set_color(1, Color(col.r, col.g, col.b, 0.0))
-	p.color_ramp = ramp
+	var p := Fx.smoke_particles(maxi(8, int(60 * k * float(Q.v("particles")))), 3.5, Fx.smoke_material())
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE; pm.emission_sphere_radius = 2.0 * k
+	pm.direction = Vector3(0, 1, 0); pm.spread = 40.0
+	pm.initial_velocity_min = 10.0 * k; pm.initial_velocity_max = 32.0 * k
+	pm.gravity = Vector3(0, -14, 0); pm.damping_min = 1.0; pm.damping_max = 2.0
+	pm.angle_min = 0.0; pm.angle_max = 360.0
+	pm.scale_min = 2.5 * k; pm.scale_max = 5.0 * k
+	pm.scale_curve = Fx.curve([[0.0, 0.4], [1.0, 1.5]], 2.0)
+	var col := Color(0.92, 0.95, 0.98, 0.9) if sea else Color(0.52, 0.46, 0.38, 0.85)
+	pm.color_ramp = Fx.ramp([[0.0, col], [0.5, Color(col.r, col.g, col.b, col.a * 0.6)], [1.0, Color(col.r, col.g, col.b, 0.0)]])
+	p.process_material = pm
+	p.one_shot = true; p.explosiveness = 0.9
 	add_child(p)
 	var u := Vector3(x, y, 0).normalized()
 	p.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, u)), u * P.R)
 	p.emitting = true
-	get_tree().create_timer(4.0).timeout.connect(p.queue_free)
+	get_tree().create_timer(4.5).timeout.connect(p.queue_free)
 
 # =====================================================================
 #  Stufen, Prüfungen, Ereignisse
@@ -530,6 +592,8 @@ func drop_boosters() -> void:
 func do_stage() -> void:
 	var v := vessel
 	if v == null or v.capsule_only() or v.landed or not dock.is_empty():
+		return
+	if M and not M.can_stage():   # z. B. SpaceX-Modus: dort trennt die Mission selbst
 		return
 	var last := v.s == v.st.size() - 1
 	if v.boost:
@@ -602,8 +666,16 @@ func post_checks(dt: float) -> void:
 	if crash != "":
 		var c := crash
 		crash = ""
-		main.audio.sfx("boom"); shake = 3.0
-		splash_fx(v.x, v.y, not P.is_land_at(atan2(v.y, v.x)), 2.5)
+		main.audio.sfx("boom"); shake = 3.5
+		cam_dist = maxf(cam_dist, 150.0); cam_pitch = 0.14   # Abstand, damit man die ganze Explosion sieht
+		var sea := not P.is_land_at(atan2(v.y, v.x))
+		var up := Vector3(v.x, v.y, 0).normalized()
+		if c == "moon":
+			Fx.explosion(self, Vector3(v.x, v.y, 0), Vector3(v.x - P.RM * cos(P.moon_angle(t)), v.y - P.RM * sin(P.moon_angle(t)), 0), 1.2, false)
+		else:
+			Fx.explosion(self, up * P.R, up, 1.3, true)
+			if sea:
+				splash_fx(v.x, v.y, true, 2.5)
 		v.group.visible = false; v.landed = true; v.vx = 0.0; v.vy = 0.0; v.throttle = 0.0
 		emit_event("crash", c)
 	_science(v, alt, vr, sp, dt)
@@ -651,20 +723,21 @@ func _science(v: Vessel, alt: float, vr: float, sp: float, dt: float) -> void:
 		sci.orbit_t = sci.get("orbit_t", 0.0) + dt
 	_sci("sci_weightless", sci.get("orbit_t", 0.0) > 25.0)
 
-## Rauch- und Funkenstoß (z. B. bei der Stufentrennung)
+## Rauch- und Funkenstoß (z. B. bei der Stufentrennung): kurzer Ring aus Gas und ein paar Funken
 func burst_fx(pos: Vector3, k := 1.0) -> void:
-	var p := CPUParticles3D.new()
-	p.one_shot = true; p.explosiveness = 0.95; p.amount = int(40 * k); p.lifetime = 1.6; p.local_coords = false
-	var sm := SphereMesh.new(); sm.radius = 0.5; sm.height = 1.0; sm.radial_segments = 12; sm.rings = 6
-	var m := StandardMaterial3D.new(); m.vertex_color_use_as_albedo = true; m.roughness = 0.9; sm.material = m
-	p.mesh = sm; p.direction = Vector3(0, 1, 0); p.spread = 180.0
-	p.initial_velocity_min = 4.0 * k; p.initial_velocity_max = 12.0 * k; p.gravity = Vector3.ZERO
-	p.damping_min = 3.0; p.damping_max = 6.0
-	p.scale_amount_min = 1.0 * k; p.scale_amount_max = 2.2 * k
-	var cv := Curve.new(); cv.add_point(Vector2(0, 0.4)); cv.add_point(Vector2(0.3, 1.0)); cv.add_point(Vector2(1, 0.0)); p.scale_amount_curve = cv
-	var g := Gradient.new(); g.set_color(0, Color(1, 0.85, 0.4)); g.set_color(1, Color(0.85, 0.87, 0.9)); p.color_ramp = g
+	var p := Fx.smoke_particles(maxi(6, int(26 * k * float(Q.v("particles")))), 2.2, Fx.smoke_material(0.6, Color.BLACK))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE; pm.emission_sphere_radius = 1.2 * k
+	pm.direction = Vector3(0, 1, 0); pm.spread = 180.0
+	pm.initial_velocity_min = 5.0 * k; pm.initial_velocity_max = 14.0 * k; pm.damping_min = 4.0; pm.damping_max = 7.0
+	pm.angle_min = 0.0; pm.angle_max = 360.0
+	pm.scale_min = 1.6 * k; pm.scale_max = 3.2 * k
+	pm.scale_curve = Fx.curve([[0.0, 0.3], [0.3, 0.9], [1.0, 1.6]], 2.0)
+	pm.color_ramp = Fx.ramp([[0.0, Color(0.85, 0.84, 0.82, 0.9)], [0.5, Color(0.8, 0.8, 0.8, 0.45)], [1.0, Color(0.8, 0.8, 0.8, 0.0)]])
+	p.process_material = pm
+	p.one_shot = true; p.explosiveness = 0.95
 	add_child(p); p.global_position = pos; p.emitting = true
-	get_tree().create_timer(2.5).timeout.connect(p.queue_free)
+	get_tree().create_timer(3.0).timeout.connect(p.queue_free)
 
 # =====================================================================
 #  Hilfen: Leitstern und Bordcomputer
@@ -884,7 +957,7 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 			var vac := 1.0 - p
 			var fk := randf_range(0.9, 1.1)
 			fl.scale = Vector3(e.bell * (1.0 + vac * 1.3), (5.0 + 9.0 * e.thrust / 100.0) * (1.0 + vac * 1.2) * fk, e.bell * (1.0 + vac * 1.3))
-			fl.get_meta("mat").set_shader_parameter("vac", clampf(vac, 0.0, 1.0))
+			Parts.flame_vac(fl, clampf(vac, 0.0, 1.0))
 		if i == 0 and sg.has_meta("boosters") and v.s == 0:
 			var bg: Node3D = sg.get_meta("boosters")
 			for bf in bg.get_meta("flames"):
@@ -901,25 +974,38 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 	# Rauch
 	var firing := v.firing() and warp <= 4.0
 	var dvec := Vector2(cos(v.hd), sin(v.hd))
-	var bottom := Vector2(v.x, v.y) - dvec * (v.h / 2.0 + 3.0)
+	var bottom := Vector2(v.x, v.y) - dvec * (v.h / 2.0 + 8.0)
 	smoke.emitting = firing and p > 0.02
+	# Sinkflug mit Triebwerk (Landung): kaum Rauch, damit man die Stufe sieht; Bodenwolke nur beim Start
+	var vr_now := (v.x * v.vx + v.y * v.vy) / maxf(1.0, sqrt(v.x * v.x + v.y * v.y))
+	var descending := vr_now < -3.0 and not v.on_pad
+	var pk: float = Q.v("particles")
+	smoke.amount_ratio = pk * smoke_k * (0.25 if descending and alt < 400.0 else 1.0)
+	launch_cloud.amount_ratio = pk * smoke_k
+	trench_cloud.amount_ratio = pk * smoke_k
 	if smoke.emitting:
 		smoke.global_transform = Transform3D(basis_heading(v.hd), Vector3(bottom.x, bottom.y, 0))
-	launch_cloud.emitting = firing and alt < 70.0
+	launch_cloud.emitting = firing and alt < 70.0 and not descending
+	trench_cloud.emitting = firing and alt < 45.0 and absf(v.x) < 60.0 and not descending
 	if launch_cloud.emitting:
 		var u := Vector3(v.x, v.y, 0).normalized()
 		launch_cloud.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, u)), u * (P.R + 3.0))
+		# Wolke wird dünner, je höher die Rakete steigt
+		(launch_cloud.process_material as ParticleProcessMaterial).initial_velocity_max = lerpf(55.0, 30.0, clampf(alt / 70.0, 0.0, 1.0))
+	if trench_cloud.emitting:
+		trench_cloud.global_transform = Transform3D(world.pad.global_transform.basis, world.pad.to_global(Vector3(36.0, 1.5, 0)))
 	var sp := sqrt(v.vx * v.vx + v.vy * v.vy)
 	# Dampfkegel um Max Q
 	var vap := 0.0
 	if not v.landed and dock.is_empty() and warp <= 4.0:
-		vap = smoothstep(200.0, 300.0, sp) * (1.0 - smoothstep(330.0, 430.0, sp)) * clampf(P.rho(alt) * 6.0, 0.0, 1.0)
+		# Dampfkragen nur beim Aufstieg (Schallmauer), nicht beim Fallen der Kapsel
+		vap = smoothstep(200.0, 300.0, sp) * (1.0 - smoothstep(330.0, 430.0, sp)) * clampf(P.rho(alt) * 6.0, 0.0, 1.0) * (1.0 if v.vx * v.x + v.vy * v.y > 0.0 else 0.0)
 	vapor.visible = vap > 0.02
 	if vapor.visible:
 		var vd := Vector2(v.vx, v.vy).normalized()
 		var ang := atan2(vd.y, vd.x)
 		vapor.global_transform = Transform3D(basis_heading(ang) * Basis.from_scale(Vector3.ONE * randf_range(0.95, 1.05)), Vector3(v.x, v.y, 0) + Vector3(vd.x, vd.y, 0) * (v.h * 0.15))
-		(vapor.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, vap * 0.45)
+		(vapor.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, vap * 0.28)
 	# Geschwindigkeitsstreifen in der Luft
 	streaks.emitting = not v.landed and dock.is_empty() and sp > 250.0 and P.rho(alt) > 0.02 and warp <= 4.0
 	if streaks.emitting:
@@ -930,6 +1016,8 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 	var hq := sqrt(P.rho(alt)) * sp * sp * sp
 	v.heat = 0.0 if v.landed else clampf((hq - 0.8e7) / 1.5e7, 0.0, 1.0)
 	v.plasma.visible = v.heat > 0.02
+	# Hitzeschild glüht orange
+	(Parts.m("shield") as StandardMaterial3D).emission_energy_multiplier = v.heat * 5.0
 	sparks.emitting = v.heat > 0.15 and warp <= 4.0
 	if v.plasma.visible:
 		var rel := atan2(v.vy, v.vx) - v.hd
@@ -937,7 +1025,7 @@ func vessel_visual(v: Vessel, dt: float) -> void:
 		var sc := Vector3(Parts.RC * (1.5 + v.heat), 6.0 + v.heat * 22.0, Parts.RC * (1.5 + v.heat))
 		var fwd := Vector3(-sin(rel), cos(rel), 0)
 		v.plasma.transform = Transform3D(Basis(Vector3(0, 0, 1), rel) * Basis.from_scale(sc), front - fwd * (sc.y * 0.5 - 2.0))
-		v.plasma.material_override.set_shader_parameter("power", v.heat)
+		v.plasma.material_override.set_shader_parameter("power", sqrt(v.heat) * 1.3)
 	if sparks.emitting:
 		var va := atan2(v.vy, v.vx)
 		sparks.global_transform = Transform3D(basis_heading(va + PI), Vector3(v.x, v.y, 0))

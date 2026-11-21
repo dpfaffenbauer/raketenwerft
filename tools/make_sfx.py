@@ -80,7 +80,26 @@ save('thud', mix(0.5, (0, lp(brown(0.4), 260) * env_exp(0.4, 4), 1.0), (0, tone(
 save('dock', mix(0.6, (0, tone(110, 0.25, 'square', 5, 70), 0.6), (0, bp(white(0.2), 400, 900) * env_exp(0.2, 5), 0.8), (0.25, tone(1400, 0.08, 'triangle', 6), 0.4), (0.35, tone(1800, 0.08, 'triangle', 6), 0.4)))
 save('ding', mix(0.7, (0, tone(988, 0.2, 'sine', 4), 0.7), (0.12, tone(1319, 0.5, 'sine', 4), 0.7)))
 save('crack', mix(0.4, (0, bp(white(0.3), 300, 2500) * env_exp(0.3, 5), 1.0), (0, tone(240, 0.25, 'saw', 5, 60), 0.3)))
-save('boom', mix(1.3, (0, lp(brown(1.2), 400) * env_exp(1.2, 3), 1.0), (0, tone(55, 0.9, 'sine', 3, 30), 1.0)))
+# Explosion: harter Knall, tiefer Druckstoß, langes Grollen, prasselnde Trümmer
+def boom():
+    global rng
+    brown(1.2)   # gleich viel Zufall verbrauchen wie die alte Explosion -> Musik & Co. bleiben unverändert
+    keep = rng; rng = np.random.default_rng(99)   # eigener Zufall: die anderen Geräusche bleiben gleich
+    d = 3.6
+    crack = hp(white(0.12), 900) * env_exp(0.12, 9, 0.001)
+    thump = tone(62, 1.1, 'sine', 3.5, 26, attack=0.002)
+    body = lp(brown(1.4), 520, 3) * env_exp(1.4, 4.5, 0.004)
+    rumble = lp(brown(d), 160, 3) * env_exp(d, 2.6, 0.08)
+    rumble *= 0.85 + 0.15 * np.sin(2 * np.pi * 3.1 * t_(d))
+    crackle = np.zeros(int(SR * d))
+    for _ in range(90):
+        i = int(rng.uniform(0.05, 2.4) * SR); n = int(rng.uniform(0.002, 0.012) * SR)
+        crackle[i:i + n] += rng.uniform(-1, 1, n) * np.exp(-i / SR / 0.9)
+    crackle = bp(crackle, 700, 4500)
+    x = mix(d, (0, crack, 0.9), (0, thump, 1.2), (0.005, body, 1.0), (0.02, rumble, 0.9), (0.0, crackle, 0.35))
+    rng = keep
+    return np.tanh(x * 1.6)
+save('boom', boom())
 save('win', mix(1.6, *[(0.13 * i, tone(f, 0.35, 'triangle', 4), 0.6) for i, f in enumerate([523, 659, 784, 1047])],
                 *[(0.55 + 0.02 * i, tone(f, 0.7, 'sine', 3), 0.3) for i, f in enumerate([784, 988, 1175, 1568])]))
 save('sad', mix(1.3, *[(0.22 * i, tone(f, 0.35, 'triangle', 4), 0.6) for i, f in enumerate([392, 349, 311, 262])]))

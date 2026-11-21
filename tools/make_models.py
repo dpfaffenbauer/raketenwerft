@@ -1,4 +1,4 @@
-"""Baut alle 3D-Modelle der Raketenwerft im Vinyl-Spielzeug-Stil und exportiert sie als .glb.
+"""Baut die 3D-Modelle der Raketenwerft (Raketenteile, Landschaft) im realistischen Stil und exportiert sie als .glb.
 
 Aufruf (ohne Fenster):
   /Applications/Blender.app/Contents/MacOS/Blender -b -P tools/make_models.py
@@ -18,7 +18,7 @@ def reset():
 
 
 MATS = {}
-def mat(name, color, rough=0.4, coat=0.5, metal=0.0, alpha=1.0, emit=None):
+def mat(name, color, rough=0.5, coat=0.0, metal=0.0, alpha=1.0, emit=None):
     if name in MATS:
         return MATS[name]
     m = bpy.data.materials.new(name)
@@ -161,84 +161,7 @@ def parent(child, par):
 SKIN = (1.0, 0.72, 0.52); HAIR = (0.33, 0.2, 0.12); WHITE = (0.95, 0.95, 0.97); ORANGE = (1.0, 0.42, 0.08)
 DARK = (0.05, 0.05, 0.07); BOOT = (0.18, 0.2, 0.3); PINK = (1.0, 0.45, 0.45); BLUE = (0.2, 0.45, 0.95)
 
-# =====================================================================
-#  Paul, der Astronaut (ca. 1,8 hoch, Füße bei 0)
-# =====================================================================
-reset()
-m_skin = mat('Skin', SKIN, 0.5, 0.25); m_hair = mat('Hair', HAIR, 0.55, 0.3); m_white = mat('Suit', WHITE, 0.42, 0.5)
-m_acc = mat('Accent', ORANGE, 0.35, 0.7); m_dark = mat('Dark', DARK, 0.3, 0.6); m_boot = mat('Boot', BOOT, 0.4, 0.5)
-m_pink = mat('Cheek', PINK, 0.6, 0.1); m_eyew = mat('EyeShine', (1, 1, 1), 0.2, 0.0); m_blue = mat('Patch', BLUE, 0.35, 0.7)
-m_red = mat('Red', (0.95, 0.2, 0.25), 0.35, 0.7); m_green = mat('Green', (0.25, 0.85, 0.45), 0.35, 0.7)
-
-root = bpy.data.objects.new('Paul', None); link(root)
-parts = []
-# Beine & Stiefel
-for sx in (-1, 1):
-    leg = cyl(0.14, 0.42, loc=(sx * 0.15, 0, 0.42), m=m_white, bevel=0.06); parts.append(leg)
-    boot = box((0.26, 0.36, 0.2), loc=(sx * 0.15, 0.04, 0.1), m=m_boot, bevel=0.08, sub=1); parts.append(boot)
-    sole = box((0.27, 0.37, 0.05), loc=(sx * 0.15, 0.04, 0.02), m=m_dark, bevel=0.02); parts.append(sole)
-# Körper
-body = box((0.66, 0.46, 0.66), loc=(0, 0, 0.92), m=m_white, bevel=0.2, sub=2); parts.append(body)
-belt = torus(0.3, 0.05, loc=(0, 0, 0.68), m=m_acc); belt.scale = (1.08, 0.75, 1.0); parts.append(belt)
-chest = box((0.3, 0.06, 0.2), loc=(0, -0.235, 0.98), m=m_acc, bevel=0.03, sub=1); parts.append(chest)
-for k, mm in enumerate((m_red, m_green, m_blue)):
-    parts.append(sphere(0.03, loc=(-0.08 + k * 0.08, -0.27, 0.98), m=mm, seg=16))
-patch = box((0.12, 0.03, 0.08), loc=(0.2, -0.235, 1.12), m=m_blue, bevel=0.015); parts.append(patch)
-pack = box((0.5, 0.24, 0.56), loc=(0, 0.3, 0.98), m=mat('Pack', (0.86, 0.88, 0.94), 0.4, 0.5), bevel=0.08, sub=1); parts.append(pack)
-neck = torus(0.2, 0.06, loc=(0, 0, 1.27), m=m_acc); parts.append(neck)
-bodyobj = join(parts, 'Body'); parent(bodyobj, root)
-# Arme (Ursprung an der Schulter, damit Godot sie drehen kann)
-for sx, nm in ((-1, 'ArmL'), (1, 'ArmR')):
-    a = cyl(0.11, 0.42, loc=(0, 0, -0.2), m=m_white, bevel=0.05)
-    glove = sphere(0.12, loc=(0, 0, -0.45), m=m_acc, seg=24)
-    cuff = torus(0.11, 0.035, loc=(0, 0, -0.36), m=m_acc, seg=32)
-    arm = join([a, glove, cuff], nm)
-    arm.location = (sx * 0.4, 0, 1.14)
-    bpy.ops.object.select_all(action='DESELECT')
-    arm.rotation_euler = (0, sx * 0.25, 0)
-    parent(arm, root)
-# Kopf (Ursprung am Halsansatz)
-hp = []
-face = sphere(0.42, loc=(0, 0, 0.42), scale=(1.0, 0.96, 0.95), m=m_skin, seg=64); hp.append(face)
-hair = sphere(0.435, loc=(0, 0.035, 0.46), m=m_hair, seg=64)
-bm = bmesh.new(); bm.from_mesh(hair.data)
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < 0.0 and not (v.co.y > 0.15)], context='VERTS')
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y < -0.2 and v.co.z < 0.18], context='VERTS')
-bm.to_mesh(hair.data); bm.free(); finish(hair, solid=0.04); hp.append(hair)
-for k in range(5):  # Pony
-    a = -0.5 + k * 0.25
-    hp.append(sphere(0.09, loc=(math.sin(a) * 0.34, -math.cos(a) * 0.3, 0.72 - abs(a) * 0.08), scale=(1.2, 0.8, 0.9), m=m_hair, seg=24))
-for sx in (-1, 1):
-    hp.append(sphere(0.062, loc=(sx * 0.14, -0.385, 0.46), scale=(0.85, 0.5, 1.15), m=m_dark, seg=24))
-    hp.append(sphere(0.02, loc=(sx * 0.14 + 0.02, -0.415, 0.49), m=m_eyew, seg=12))
-    brow = cyl(0.022, 0.15, loc=(sx * 0.14, -0.39, 0.6), m=m_dark, rot=(0, math.pi / 2, sx * -0.18), bevel=0.01); hp.append(brow)
-    hp.append(sphere(0.07, loc=(sx * 0.42, 0, 0.42), scale=(0.5, 0.8, 1.0), m=m_skin, seg=24))
-    hp.append(sphere(0.06, loc=(sx * 0.23, -0.34, 0.33), scale=(1.0, 0.4, 0.65), m=m_pink, seg=24))
-nose = sphere(0.045, loc=(0, -0.41, 0.4), scale=(1, 0.8, 0.9), m=m_skin, seg=24); hp.append(nose)
-# Lächeln: unterer Bogen eines Torus
-sm = torus(0.11, 0.02, loc=(0, 0, 0), m=m_dark, rot=(math.pi / 2, 0, 0))
-bm = bmesh.new(); bm.from_mesh(sm.data)
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y > -0.03], context='VERTS')   # nach dem Drehen ist Y in den Daten noch lokal
-bm.to_mesh(sm.data); bm.free()
-sm.location = (0, -0.4, 0.33); sm.scale = (1.0, 1.0, 0.7)
-bpy.ops.object.select_all(action='DESELECT'); sm.select_set(True); bpy.context.view_layer.objects.active = sm
-bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-hp.append(sm)
-# Helm: runde Glaskugel über dem Kopf (Spielzeug-Astronaut), unten ein dicker Kragenring
-collar = torus(0.37, 0.075, loc=(0, 0, 0.03), m=m_white, seg=64); hp.append(collar)
-stripe = torus(0.37, 0.03, loc=(0, -0.0, 0.085), m=m_acc, seg=64); stripe.scale = (1.02, 1.02, 1.0); hp.append(stripe)
-head = join(hp, 'Head'); head.location = (0, 0, 1.3); parent(head, root)
-m_glass = mat('HelmetGlass', (0.8, 0.92, 1.0), 0.04, 1.0, alpha=0.16)
-bubble = sphere(0.57, loc=(0, -0.02, 0.45 - 0.42), m=m_glass, seg=64)   # Kopf-Ursprung = Gesichtsmitte (0.42)
-bm = bmesh.new(); bm.from_mesh(bubble.data)
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < 0.03 - 0.45], context='VERTS')
-bm.to_mesh(bubble.data); bm.free()
-bubble.name = 'Bubble'
-bubble.parent = head   # in Kopf-Koordinaten, wackelt mit dem Kopf mit
-# Antenne sitzt jetzt am Rucksack
-ant = cyl(0.015, 0.3, loc=(0.18, 0.36, 1.38), m=m_dark); parent(ant, bodyobj)
-tip = sphere(0.045, loc=(0.18, 0.36, 1.55), m=m_red, seg=16); parent(tip, bodyobj)
-export([root], 'paul.glb')
+# Paul, der Astronaut: eigenes Skript tools/make_paul.py (realistischer Raumanzug)
 
 # =====================================================================
 #  Raketen-Bauteile (gleiche Maße wie im Spiel: Radius 1,25)
@@ -345,34 +268,70 @@ mount = lathe([(0.32, 0.0), (0.7, 0.3), (RC * 0.96, 0.6), (0.0, 0.6)], M_dark(),
 export([mount], 'mount.glb')
 
 # =====================================================================
-#  Kulisse: Spielzeugbäume, Häuschen, Wattewolke
+#  Landschaft: Laubbaum, Kiefer, Busch, Betriebsgebäude (natürliche Farben, unregelmäßige Formen)
 # =====================================================================
+import random
+from mathutils import noise
+
+
+def blob(r, loc, m, seed, rough=0.35, sub=2):
+    """unregelmäßiger Klumpen (Blätterkrone, Busch): Ikosaeder, mit Rauschen verbeult, kantig schattiert"""
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=sub, radius=r, location=loc)
+    o = bpy.context.active_object
+    for v in o.data.vertices:
+        p = v.co
+        d = noise.noise(Vector((p.x * 1.7 + seed, p.y * 1.7, p.z * 1.7))) * rough * r
+        v.co = p + p.normalized() * d
+    setmat(o, m)
+    for f in o.data.polygons:
+        f.use_smooth = False
+    return o
+
+
+random.seed(4)
 reset()
-trunk = cyl(0.35, 2.4, loc=(0, 0, 1.2), m=mat('Trunk', (0.55, 0.33, 0.18), 0.6, 0.2), seg=16, bevel=0.1)
-leaves = [sphere(1.7, loc=(0, 0, 3.6), m=mat('Leaf', (0.3, 0.75, 0.3), 0.45, 0.4), seg=24),
-          sphere(1.2, loc=(0.9, 0.3, 4.6), m=mat('Leaf', (0.3, 0.75, 0.3)), seg=24),
-          sphere(1.1, loc=(-0.8, -0.4, 4.7), m=mat('Leaf', (0.3, 0.75, 0.3)), seg=24)]
-export([join([trunk] + leaves, 'Tree')], 'tree.glb')
+bark = mat('Bark', (0.20, 0.15, 0.11), 0.9)
+leaf = mat('Leaf', (0.13, 0.20, 0.07), 0.85)
+leaf2 = mat('Leaf2', (0.17, 0.24, 0.09), 0.85)
+trunk = cyl(0.22, 3.0, loc=(0, 0, 1.5), m=bark, seg=8, r2=0.14)
+crown = [blob(1.6, (0, 0, 3.9), leaf, 1.0), blob(1.2, (0.9, 0.4, 4.4), leaf2, 2.0), blob(1.1, (-0.8, -0.5, 4.6), leaf, 3.0),
+         blob(1.0, (0.2, -0.9, 3.6), leaf2, 4.0), blob(0.9, (-0.4, 0.8, 5.1), leaf, 5.0)]
+export([join([trunk] + crown, 'Tree')], 'tree.glb')
 
 reset()
-pine = [cyl(0.25, 1.5, loc=(0, 0, 0.75), m=mat('Trunk', (0.5, 0.3, 0.16), 0.6, 0.2), seg=12)]
-for k, (r, z) in enumerate(((1.6, 2.0), (1.25, 3.2), (0.85, 4.3))):
-    c = cyl(r, 1.8, loc=(0, 0, z), m=mat('Pine', (0.15, 0.55, 0.32), 0.45, 0.4), seg=24, r2=0.05, bevel=0.15)
+bark = mat('Bark', (0.22, 0.16, 0.12), 0.9)
+needle = mat('Needle', (0.07, 0.13, 0.07), 0.85)
+pine = [cyl(0.16, 2.0, loc=(0, 0, 1.0), m=bark, seg=8, r2=0.1)]
+for k, (r, z, h) in enumerate(((1.5, 1.8, 2.0), (1.25, 2.9, 1.9), (0.95, 3.9, 1.7), (0.6, 4.8, 1.5), (0.3, 5.6, 1.1))):
+    c = cyl(r, h, loc=(0, 0, z), m=needle, seg=9, r2=0.05)
+    for v in c.data.vertices:   # Zweige unregelmäßig
+        if v.co.z < z - h * 0.3:
+            v.co.x *= 1.0 + random.uniform(-0.25, 0.2); v.co.y *= 1.0 + random.uniform(-0.25, 0.2); v.co.z += random.uniform(-0.25, 0.1)
+    for f in c.data.polygons:
+        f.use_smooth = False
     pine.append(c)
 export([join(pine, 'Pine')], 'pine.glb')
 
 reset()
-house = [box((5, 4, 3.2), loc=(0, 0, 1.6), m=mat('Wall', (1.0, 0.93, 0.8), 0.5, 0.3), bevel=0.25),
-         box((5.6, 4.4, 0.5), loc=(0, 0, 3.5), m=mat('Roof', (0.95, 0.35, 0.3), 0.4, 0.5), bevel=0.2),
-         box((0.9, 0.2, 1.6), loc=(0, -2.0, 0.8), m=mat('Door', (0.4, 0.55, 0.95), 0.4, 0.5), bevel=0.1),
-         box((0.9, 0.2, 0.9), loc=(1.5, -2.0, 1.9), m=mat('Glass', (0.6, 0.85, 1.0), 0.1, 0.8), bevel=0.1),
-         box((0.9, 0.2, 0.9), loc=(-1.5, -2.0, 1.9), m=mat('Glass', (0.6, 0.85, 1.0), 0.1, 0.8), bevel=0.1)]
-export([join(house, 'House')], 'house.glb')
+scrub = mat('Scrub', (0.16, 0.19, 0.08), 0.9)
+scrub2 = mat('Scrub2', (0.23, 0.23, 0.11), 0.9)
+bush = [blob(0.9, (0, 0, 0.5), scrub, 7.0, 0.45, 1), blob(0.7, (0.8, 0.3, 0.4), scrub2, 8.0, 0.45, 1), blob(0.6, (-0.6, -0.4, 0.35), scrub, 9.0, 0.45, 1)]
+for o in bush:
+    o.scale = (1.0, 1.0, 0.7)
+    bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+export([join(bush, 'Bush')], 'bush.glb')
 
 reset()
-puffs = []
-for (x, y, z, r) in ((0, 0, 0, 1.0), (1.1, 0.2, -0.1, 0.8), (-1.0, -0.1, -0.15, 0.75), (0.5, 0.3, 0.5, 0.7), (-0.4, -0.2, 0.45, 0.65), (1.8, 0, -0.3, 0.5), (-1.7, 0.1, -0.3, 0.5)):
-    puffs.append(sphere(r, loc=(x, y, z), m=mat('Cloud', (1.0, 1.0, 1.0), 0.85, 0.0), seg=32))
-cl = join(puffs, 'Cloud'); d = cl.modifiers.new('Sub', 'SUBSURF'); d.levels = 1; apply_mods(cl); smooth(cl)
-export([cl], 'cloud.glb')
+wall = mat('Wall', (0.62, 0.62, 0.60), 0.85)
+roof = mat('Roof', (0.25, 0.26, 0.27), 0.7, metal=0.3)
+win = mat('Window', (0.05, 0.06, 0.07), 0.15, metal=0.4)
+door = mat('Door', (0.35, 0.37, 0.4), 0.6, metal=0.4)
+house = [box((6, 4, 3.2), loc=(0, 0, 1.6), m=wall),
+         box((6.2, 4.2, 0.3), loc=(0, 0, 3.3), m=roof),
+         box((1.4, 0.1, 2.4), loc=(-1.6, -2.0, 1.2), m=door)]
+for x in (0.2, 1.6):
+    house.append(box((1.0, 0.1, 0.8), loc=(x, -2.0, 2.0), m=win))
+house.append(box((0.8, 0.8, 0.6), loc=(1.8, 0.8, 3.75), m=roof))   # Lüftung auf dem Dach
+export([join(house, 'House')], 'house.glb')
 print('FERTIG')

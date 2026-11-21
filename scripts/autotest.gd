@@ -4,11 +4,14 @@ extends Node
 ## ISS bauen: --autotest=issbau fliegt alle fünf Teile nacheinander (--part=3: ab Teil 3; --only: nur dieser eine Teil)
 ## Mondlandung: --autotest=landung fliegt alle drei Teile nacheinander (--part=2: ab Teil 2; --only: nur dieser eine Teil)
 ## Beim Vorbeiflug (moon) wird nah am Mond auch das Wischen der Kamera geprüft (DRAGTEST).
+## SpaceX-Modus: --autotest=spacex --part=1 (Landezone) oder --part=2 (Drohnenschiff);
+##   --sxfail=late|noentry|noland: absichtlich falsch fliegen (MECO zu spät, ohne Bremszündung, ohne Landezündung)
 ## Fliegt die Mission wie ein Kind mit Knöpfen, schreibt Zustand ins Log,
 ## macht Bildschirmfotos (nur mit Fenster) und beendet sich mit Code 0 (geschafft) oder 1.
 
 const P := preload("res://scripts/phys.gd")
 const Missions := preload("res://scripts/missions.gd")
+const Sx := preload("res://scripts/spacex.gd")
 
 var main
 var mission := ""
@@ -25,6 +28,7 @@ var show_touch := false      # --showtouch: Touch-Knöpfe auch ohne Touchscreen 
 var lang_switch := false     # --langswitch: auf dem Titel per Taste L die Sprache wechseln (Foto) und zurück
 var bau_from := 1            # --part=N: ISS bauen ab Teil N
 var bau_only := false        # --only: nur einen Teil fliegen
+var sx_fail := ""            # --sxfail=…: SpaceX-Modus absichtlich falsch fliegen
 var bau_results := []        # Ergebnis pro geflogenem Teil
 var started_part := 0.0
 var drag_test := {}          # Wischen beim Mond: Kamera muss sich drehen lassen
@@ -41,6 +45,7 @@ func _ready() -> void:
 		if a == "--showtouch": show_touch = true
 		if a.begins_with("--part="): bau_from = clampi(int(a.substr(7)), 1, 5)
 		if a == "--only": bau_only = true
+		if a.begins_with("--sxfail="): sx_fail = a.substr(9)
 	if shots != "":
 		DirAccess.make_dir_recursive_absolute(shots)
 	print("AUTOTEST ", mission)
@@ -52,7 +57,7 @@ func _shot(name: String) -> void:
 	shot_marks[name] = true
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	var tag := mission + (str(main.bau_part) if mission == "issbau" else (str(main.ml_part) if mission == "landung" else ""))
+	var tag := mission + (str(main.bau_part) if mission == "issbau" else (str(main.ml_part) if mission == "landung" else (str(main.sx_part) if mission == "spacex" else "")))
 	img.save_png("%s/%02d_%s_%s.png" % [shots, shot_n, tag, name]); shot_n += 1
 
 func _key(n: String, on: bool) -> void:
@@ -110,6 +115,8 @@ func _process(dt: float) -> void:
 		var idx := 0
 		for i in Missions.LIST.size():
 			if Missions.LIST[i].id == mission: idx = i
+		if mission == "spacex":
+			Sx.test_part = clampi(bau_from, 1, Sx.COUNT)
 		if mission == "issbau":
 			main.progress.bau_next = bau_from
 			main.ui.build_cards(main.progress.done, idx)
@@ -243,6 +250,8 @@ func _process(dt: float) -> void:
 			_bau_pilot(M, v, st)
 		"landung":
 			_ml_pilot(M, v, st)
+		"spacex":
+			_sx_pilot(M, v, st)
 		"issd":
 			if M.phase == "decay": hold.warp = true
 			if M.phase == "burn":
@@ -371,3 +380,44 @@ func _ml_pilot(M, v, st: Dictionary) -> void:
 			elif p in ["ascent", "circ", "tei"]: hold.fire = not f.cut
 			elif p in ["coast", "tei_wait"]: hold.warp = true
 			elif p == "home": hold.warp = st.get("alt", 0) > 7000 and not v.landed
+
+## SpaceX-Modus: wie ein Kind – Motor halten bis zum gelben Strich, loslassen, Rückflug, Bremsen, lenken, Landen
+func _sx_pilot(M, v, st: Dictionary) -> void:
+	var f = main.flight
+	var sx = M.sx
+	var alt: int = st.get("alt", 0)
+	match M.phase:
+		"sep":
+			if f.t - sx.S.get("sep_t", f.t) > 1.2: _shot("trennung")
+		"flip":
+			if absf(P.ang_diff(sx.S.get("flip_hd", 0.0), v.hd if v else 0.0)) < 0.01 and f.t - sx.S.get("sep_t", 0.0) > 4.5: _shot("wende")
+		"boost":
+			if v and v.throttle > 0.0: _shot("rueckflug")
+		"coast":
+			if v and v.fins_out > 0.99:
+				_shot("gitterflossen")
+				if shots != "" and f.t - sx.S.get("fins", f.t) > 4.0 and not shot_marks.has("flossen_nah"):
+					f.cam_dist = 20.0; f.cam_yaw = 0.9; f.cam_pitch = 0.35   # Foto: Gitterflossen von nah
+					if f.t - sx.S.get("fins", f.t) > 6.0: _shot("flossen_nah")
+		"entry":
+			if v and v.throttle > 0.0: _shot("bremszuendung")
+		"land":
+			if v and v.throttle > 0.0 and alt < 400: _shot("landezuendung")
+			if v and v.legs_out > 0.9 and alt < 60: _shot("landebeine")
+		"down":
+			if f.t - sx.S.get("down_t", f.t) > 2.0: _shot("gelandet")
+			if f.t - sx.S.get("down_t", f.t) > 7.0: _shot("gelandet2")
+	if M.phase == "ascent" and alt > 1200: _shot("aufstieg")
+	if computer_only:
+		if M.phase == "pad" and not f.auto: _tap("auto")
+		return
+	match M.phase:
+		"pad": _tap("fire")
+		"go", "ascent": hold.fire = sx.fuel_frac() > Sx.RESERVE[sx.part] + (-0.12 if sx_fail == "late" else 0.01)   # beim gelben Strich loslassen
+		"boost": hold.fire = true
+		"entry": hold.fire = sx_fail != "noentry"
+		"land": hold.fire = sx_fail != "noland"
+		"coast": hold.warp = true
+		"aero":
+			var miss: float = sx.pred.get("miss", 0.0)
+			hold.right = miss < -25.0; hold.left = miss > 25.0
