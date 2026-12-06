@@ -74,12 +74,16 @@ func _release(index: int) -> void:
 				held.erase(n)
 		touches.erase(index)
 
+## Bildschirm-Position -> Position in der (evtl. in den sicheren Bereich verschobenen) Oberfläche
+func _ui_pos(p: Vector2) -> Vector2:
+	return ui.transform.affine_inverse() * p
+
 func _input(e: InputEvent) -> void:
 	if not visible:
 		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
-			if _press(e.index, e.position):
+			if _press(e.index, _ui_pos(e.position)):
 				get_viewport().set_input_as_handled()
 		else:
 			_release(e.index)
@@ -90,7 +94,7 @@ func _input(e: InputEvent) -> void:
 			for k in touches:
 				if touches[k].btn == "":
 					cam_t.append(k)
-			touches[e.index].pos = e.position
+			touches[e.index].pos = _ui_pos(e.position)
 			if cam_t.size() >= 2:
 				var d: float = (touches[cam_t[0]].pos as Vector2).distance_to(touches[cam_t[1]].pos)
 				if _pinch_d > 0.0:
@@ -101,7 +105,7 @@ func _input(e: InputEvent) -> void:
 	elif e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION:
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			if e.pressed:
-				if _press(-1, e.position):
+				if _press(-1, _ui_pos(e.position)):
 					get_viewport().set_input_as_handled()
 			else:
 				_release(-1)
@@ -111,7 +115,7 @@ func _input(e: InputEvent) -> void:
 			ui.main.cam_zoom(1.1)
 	elif e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION:
 		if touches.has(-1) and touches[-1].btn == "" and (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
-			touches[-1].pos = e.position
+			touches[-1].pos = _ui_pos(e.position)
 			ui.main.cam_drag(e.relative)
 	elif e is InputEventMagnifyGesture:
 		ui.main.cam_zoom(1.0 / e.factor)

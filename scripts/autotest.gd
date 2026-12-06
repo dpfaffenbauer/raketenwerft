@@ -41,6 +41,7 @@ func _ready() -> void:
 		if a.begins_with("--shots="): shots = a.substr(8)
 		if a.begins_with("--speed="): Engine.time_scale = float(a.substr(8))
 		if a == "--computer": computer_only = true
+		if a == "--fold": fold = true   # Klapp-iPhone nachstellen: Fenstergröße wechselt alle 5 s
 		if a == "--langswitch": lang_switch = true
 		if a == "--showtouch": show_touch = true
 		if a.begins_with("--part="): bau_from = clampi(int(a.substr(7)), 1, 5)
@@ -95,7 +96,27 @@ func _state() -> Dictionary:
 		o.imp = int(rad_to_deg(f.pred.impact.phi))
 	return o
 
+var fold := false
+var fold_t := 0.0
+var fold_n := 0
+
+## Klapp-iPhone Duo nachstellen: abwechselnd Außendisplay (2034×1398) und Innendisplay (2853×2007), halbe Größe
+func _fold_tick(dt: float) -> void:
+	fold_t += dt / maxf(Engine.time_scale, 0.001)
+	if fold_t < 5.0:
+		return
+	fold_t = 0.0
+	fold_n += 1
+	var sz := Vector2i(1017, 699) if fold_n % 2 == 1 else Vector2i(1426, 1003)
+	DisplayServer.window_set_size(sz)
+	print("FOLD %d Fenster %s" % [fold_n, sz])
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_shot("fold%d" % fold_n)
+
 func _process(dt: float) -> void:
+	if fold:
+		_fold_tick(dt)
 	if mission == "" or done:
 		return
 	t += dt

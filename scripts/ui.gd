@@ -214,7 +214,34 @@ func build_cards(done: Dictionary, sel: int) -> void:
 	_update_sound_btn()
 	_relayout()
 
+## Sicherer Bereich (Kamera-Aussparung, runde Ecken, Home-Balken bei iPhones, auch beim
+## Klapp-iPhone Duo): die ganze Oberfläche wird so verschoben und verkleinert, dass sie
+## komplett im sicheren Bereich liegt. Das 3D-Bild bleibt randlos.
+var safe_scale := 1.0
+
+func _apply_safe_area() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var win := Vector2(DisplayServer.window_get_size())
+	var sa := DisplayServer.get_display_safe_area()
+	if win.x <= 0.0 or sa.size.x <= 0 or sa.size.y <= 0:
+		transform = Transform2D(); safe_scale = 1.0
+		return
+	var k := vs.x / win.x
+	var l := maxf(0.0, sa.position.x * k)
+	var t := maxf(0.0, sa.position.y * k)
+	var r := maxf(0.0, (win.x - sa.end.x) * k)
+	var b := maxf(0.0, (win.y - sa.end.y) * k)
+	# unsere Ränder (ca. 12 Pixel) zählen schon als Abstand
+	l = maxf(0.0, l - 10.0); r = maxf(0.0, r - 10.0); t = maxf(0.0, t - 10.0); b = maxf(0.0, b - 10.0)
+	var s := minf((vs.x - l - r) / vs.x, (vs.y - t - b) / vs.y)
+	s = clampf(s, 0.75, 1.0)
+	var off := Vector2(l + (vs.x - l - r - vs.x * s) * 0.5, t + (vs.y - t - b - vs.y * s) * 0.5)
+	transform = Transform2D(0.0, Vector2(s, s), 0.0, off)
+	safe_scale = s
+	print("SAFE Fenster %s sicher %s -> Skalierung %.3f Versatz %s" % [win, sa, s, off])
+
 func _relayout() -> void:
+	_apply_safe_area()
 	var w := get_viewport().get_visible_rect().size.x
 	cards_grid.columns = 4 if w > 1100 else (3 if w > 800 else 2)
 	if map:
@@ -360,9 +387,11 @@ func _build_hud() -> void:
 	m_title = _label("", 24); mv.add_child(m_title)
 	m_obj = _label("", 18, SUN); m_obj.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; m_obj.custom_minimum_size = Vector2(380, 0); mv.add_child(m_obj)
 	hud_box.add_child(mb)
+	hud_box.set_meta("mission_panel", mb)
 	var tp := PanelContainer.new(); tp.add_theme_stylebox_override("panel", _glass()); tp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tp.anchor_left = 1; tp.anchor_right = 1; tp.offset_left = -270; tp.offset_right = -12; tp.offset_top = 12
 	tele = _label("", 19); tp.add_child(tele); hud_box.add_child(tp)
+	hud_box.set_meta("tele_panel", tp)
 	var sp := PanelContainer.new(); sp.add_theme_stylebox_override("panel", _glass()); sp.position = Vector2(12, 130); sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stages_lbl = _label("", 17); sp.add_child(stages_lbl); hud_box.add_child(sp)
 	hud_box.set_meta("stages_panel", sp)
@@ -730,6 +759,23 @@ func _place_caption(screen := "") -> void:
 	if top:
 		caption.anchor_top = 0; caption.anchor_bottom = 0; caption.offset_top = 92; caption.offset_bottom = 190
 		caption.grow_vertical = Control.GROW_DIRECTION_END
+		# auf fast quadratischen Bildschirmen (Klapp-iPhone, iPad) nicht über die Missionstafel legen:
+		# in die Lücke zwischen Missionstafel und Fluginfos, sonst unter die Missionstafel
+		if hud_box.has_meta("mission_panel"):
+			var vs := get_viewport().get_visible_rect().size
+			var mbr: Rect2 = (hud_box.get_meta("mission_panel") as Control).get_rect()
+			var tpr: Rect2 = (hud_box.get_meta("tele_panel") as Control).get_rect()
+			var free_l := mbr.end.x + 12.0
+			var free_r := tpr.position.x - 12.0
+			caption.anchor_left = 0; caption.anchor_right = 0
+			if free_r - free_l >= 480.0:
+				var c := (free_l + free_r) * 0.5
+				var half := minf(330.0, (free_r - free_l) * 0.5)
+				caption.offset_left = c - half; caption.offset_right = c + half
+				caption.offset_top = 64; caption.offset_bottom = 162
+			else:
+				caption.offset_left = 12; caption.offset_right = minf(free_r, 12.0 + 660.0)
+				caption.offset_top = mbr.end.y + 8.0; caption.offset_bottom = caption.offset_top + 98.0
 	else:
 		caption.anchor_top = 1; caption.anchor_bottom = 1; caption.offset_top = -120; caption.offset_bottom = -14
 		caption.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -737,6 +783,8 @@ func _place_caption(screen := "") -> void:
 func show_caption(text: String) -> void:
 	cap_text.text = text
 	caption.visible = true
+	if hud_box.visible:
+		_place_caption("flight")   # Missionstafel kann gewachsen sein
 
 func _center_card(parent: Control) -> VBoxContainer:
 	var shade := ColorRect.new(); _full(shade); shade.color = Color(0.01, 0.02, 0.05, 0.75); parent.add_child(shade)
