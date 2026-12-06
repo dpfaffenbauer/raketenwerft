@@ -223,7 +223,8 @@ func _apply_safe_area() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	var win := Vector2(DisplayServer.window_get_size())
 	var sa := DisplayServer.get_display_safe_area()
-	if win.x <= 0.0 or sa.size.x <= 0 or sa.size.y <= 0:
+	# nur auf iPhone/iPad: am Mac gilt der Wert für den ganzen Bildschirm (Menüleiste, Notch), nicht fürs Fenster
+	if not OS.has_feature("mobile") or win.x <= 0.0 or sa.size.x <= 0 or sa.size.y <= 0:
 		transform = Transform2D(); safe_scale = 1.0
 		return
 	var k := vs.x / win.x
