@@ -18,7 +18,7 @@ const LIST := [
 	{"id": "issd", "icon": "🌊", "title": "Die ISS kommt heim", "sub": "Bremse die alte ISS genau zum Punkt Nemo.", "need": "", "build": false},
 	{"id": "spacex", "icon": "🎯", "title": "SpaceX-Modus", "sub": "Lande die erste Stufe wieder – wie bei SpaceX!", "need": "", "build": false},
 	{"id": "moon", "icon": "🌙", "title": "Um den Mond herum", "sub": "Die große Reise: zum Mond und wieder zurück!", "need": "moon", "build": true},
-	{"id": "landung", "icon": "🌕", "title": "Mondlandung", "sub": "Lande auf dem Mond wie Apollo 11 – und flieg wieder heim!", "need": "landing", "build": true},
+	{"id": "landung", "icon": "🧑‍🚀", "title": "Mondlandung", "sub": "Lande auf dem Mond wie Apollo 11 – und flieg wieder heim!", "need": "landing", "build": true},
 	{"id": "free", "icon": "✨", "title": "Freies Fliegen", "sub": "Bau, was du willst, und flieg, wohin du willst.", "need": "", "build": true},
 ]
 const FACTS := {

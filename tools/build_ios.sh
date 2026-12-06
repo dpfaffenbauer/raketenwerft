@@ -20,6 +20,18 @@ else
   "$GODOT" --headless --path . --export-debug "iOS" build/ios/Raketenwerft.ipa
 fi
 PROJ=$(ls -d build/ios/*.xcodeproj | head -1)
+# App-Profil: kein UIRequiresFullScreen, alle Ausrichtungen -> volle Bildschirmgröße auch auf dem
+# aufgeklappten iPhone Duo und im iPad-Fenstermodus (welche Ausrichtung gilt, regelt das Spiel selbst)
+PLIST=$(ls build/ios/*/*-Info.plist | head -1)
+PB=/usr/libexec/PlistBuddy
+$PB -c "Delete :UIRequiresFullScreen" "$PLIST" 2>/dev/null || true
+for KEY in UISupportedInterfaceOrientations "UISupportedInterfaceOrientations~ipad"; do
+  $PB -c "Delete :$KEY" "$PLIST" 2>/dev/null || true
+  $PB -c "Add :$KEY array" "$PLIST"
+  for O in UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown; do
+    $PB -c "Add :$KEY: string $O" "$PLIST"
+  done
+done
 SCHEME=$(basename "$PROJ" .xcodeproj)
 if [ "$MODE" = "testflight" ]; then
   AUTH=()

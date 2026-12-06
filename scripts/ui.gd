@@ -122,6 +122,11 @@ func retranslate() -> void:
 	if touch:
 		touch.queue_redraw()
 
+## Abdunkelungen bis über den Bildschirmrand ziehen (die Oberfläche kann für den sicheren
+## Bereich verschoben/verkleinert sein, die Abdunkelung soll trotzdem überall liegen)
+func _bleed(c: Control) -> void:
+	c.offset_left = -800; c.offset_top = -800; c.offset_right = 800; c.offset_bottom = 800
+
 func _full(c: Control) -> void:
 	c.set_anchors_preset(Control.PRESET_FULL_RECT)
 
@@ -143,10 +148,11 @@ func show_only(name: String) -> void:
 func _build_title() -> void:
 	title_box = Control.new(); _full(title_box); title_box.theme = theme_main; add_child(title_box)
 	var shade := ColorRect.new(); _full(shade); shade.color = Color(0.02, 0.03, 0.09, 0.35); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; title_box.add_child(shade)
+	_bleed(shade)
 	var scroll := ScrollContainer.new(); _full(scroll); scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; title_box.add_child(scroll)
 	var margin := MarginContainer.new(); margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 24)
+		margin.add_theme_constant_override("margin_" + side, 140 if side == "bottom" else 24)   # unten Platz für Miras Sprechblase
 	scroll.add_child(margin)
 	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 14); margin.add_child(v)
 	var t: Label = _reg(_label("Pauls Raketenwerft", 64, SUN)); t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -789,6 +795,7 @@ func show_caption(text: String) -> void:
 
 func _center_card(parent: Control) -> VBoxContainer:
 	var shade := ColorRect.new(); _full(shade); shade.color = Color(0.01, 0.02, 0.05, 0.75); parent.add_child(shade)
+	_bleed(shade)
 	var cc := CenterContainer.new(); _full(cc); parent.add_child(cc)
 	var pc := PanelContainer.new(); pc.add_theme_stylebox_override("panel", _style(CARD, 30, EDGE)); pc.custom_minimum_size = Vector2(560, 0)
 	cc.add_child(pc)

@@ -51,7 +51,21 @@ func _log_fps() -> void:
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), quality.describe()])
 
+## Ausrichtung: auf fast quadratischen Bildschirmen (Klapp-iPhone Duo, iPad) darf man das Gerät
+## auch hochkant halten. Schmale iPhones bleiben im Querformat (dafür ist die Oberfläche gemacht).
+func _set_orientation() -> void:
+	if not OS.has_feature("mobile"):
+		return
+	var s := Vector2(DisplayServer.screen_get_size())
+	var ratio := maxf(s.x, s.y) / maxf(1.0, minf(s.x, s.y))
+	if ratio > 1.7:
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
+	else:
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR)
+	print("ORIENTATION Bildschirm %s Seitenverhältnis %.2f" % [s, ratio])
+
 func _ready() -> void:
+	_set_orientation()
 	# Grafik-Qualität zuerst: Welt und Flug lesen ihre Stufe beim Aufbau
 	quality = preload("res://scripts/quality.gd").new(); add_child(quality)
 	if OS.has_feature("simulator") or OS.has_feature("mobile") or quality.log_fps:   # Messwert für Tests: Bilder pro Sekunde + Renderer -> user://fps.log
